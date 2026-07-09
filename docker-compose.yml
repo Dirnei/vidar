@@ -254,6 +254,25 @@ services:
     volumes:
       - vidar-spotify-data:/data
 
+  vidar-comm-samsung:
+    build:
+      context: .
+      dockerfile: src/Vidar.Communication.Samsung/Dockerfile
+    depends_on:
+      lighthouse:
+        condition: service_started
+      vidar-host:
+        condition: service_healthy
+    restart: unless-stopped
+    # Samsung Tizen TVs are controlled over the local LAN (REST /api/v2/ + remote-control
+    # WebSocket); no sidecar, no EMQX. This worker needs LAN reachability to the TVs and UDP
+    # broadcast for Wake-on-LAN power-on. If WoL or the WebSocket fail across the compose bridge
+    # network (Samsung blocks cross-subnet anyway), switch this service to network_mode: host.
+    environment:
+      - VIDAR_CLUSTER_SEED=lighthouse:4053
+      - VIDAR_HOSTNAME=vidar-comm-samsung
+      - VIDAR_AKKA_PORT=4066
+
   dreo2mqtt:
     build:
       context: ./tools/dreo2mqtt

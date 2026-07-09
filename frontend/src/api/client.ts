@@ -235,6 +235,15 @@ export function discoverBambuDevice(host: string, accessCode: string): Promise<{
   });
 }
 
+// --- Samsung ---
+
+export function discoverSamsungDevice(host: string): Promise<{ status: string; host: string; message?: string }> {
+  return request('/discover/samsung', {
+    method: 'POST',
+    body: JSON.stringify({ host }),
+  });
+}
+
 // --- Dreo ---
 
 export function dreoLogin(email: string, password: string): Promise<DreoDevice[]> {

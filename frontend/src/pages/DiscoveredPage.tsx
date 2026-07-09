@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DiscoveredDevice, Room, ActiveFilters, FilterSection } from '../types';
-import { getDiscoveredDevices, getRooms, configureDiscoveredDevice, discoverShellyDevice, discoverBambuDevice } from '../api/client';
+import { getDiscoveredDevices, getRooms, configureDiscoveredDevice, discoverShellyDevice, discoverBambuDevice, discoverSamsungDevice } from '../api/client';
 import { ConfigureDeviceModal } from '../components/ConfigureDeviceModal';
 import { CapabilityIcon, primaryCapabilityIcon } from '../components/CapabilityIcon';
 import { FilterPanel, MobileFilterDrawer } from '../components/FilterPanel';
@@ -14,6 +14,7 @@ export function DiscoveredPage() {
   const [shellyHost, setShellyHost] = useState('');
   const [bambuHost, setBambuHost] = useState('');
   const [bambuAccessCode, setBambuAccessCode] = useState('');
+  const [samsungHost, setSamsungHost] = useState('');
   const [probing, setProbing] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [search, setSearch] = useState('');
@@ -74,6 +75,30 @@ export function DiscoveredPage() {
       // discovered list once it responds. Refresh a few times so it appears without a manual reload.
       void (async () => {
         for (let i = 0; i < 4; i++) {
+          await new Promise((r) => setTimeout(r, 4000));
+          await loadData();
+        }
+      })();
+    } catch (err) {
+      setFeedback({ type: 'error', message: `Failed to reach ${host}: ${err instanceof Error ? err.message : 'unknown error'}` });
+    } finally {
+      setProbing(false);
+    }
+  }
+
+  async function handleDiscoverSamsung() {
+    const host = samsungHost.trim();
+    if (!host) return;
+    setProbing(true);
+    setFeedback(null);
+    try {
+      const result = await discoverSamsungDevice(host);
+      setFeedback({ type: 'success', message: result.message ?? `Connecting to ${host}…` });
+      setSamsungHost('');
+      // Discovery is asynchronous and needs the on-TV Allow prompt to be accepted (≤30s), so
+      // refresh for a while until the paired TV shows up — no manual reload needed.
+      void (async () => {
+        for (let i = 0; i < 10; i++) {
           await new Promise((r) => setTimeout(r, 4000));
           await loadData();
         }
@@ -349,6 +374,54 @@ export function DiscoveredPage() {
                 style={{ flexShrink: 0, opacity: probing ? 0.5 : 1 }}
                 disabled={probing}
                 onClick={handleDiscoverBambu}
+              >
+                {probing ? 'Connecting…' : 'Discover'}
+              </button>
+            </div>
+          </div>
+
+          {/* Add Samsung TV card */}
+          <div
+            style={{
+              background: 'var(--bg-elevated)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-lg)',
+              padding: '20px 22px',
+              marginBottom: 20,
+            }}
+          >
+            <div
+              style={{
+                fontSize: 14,
+                fontWeight: 600,
+                color: 'var(--text-secondary)',
+                marginBottom: 6,
+                letterSpacing: '-0.01em',
+              }}
+            >
+              Add Samsung TV by IP
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 14 }}>
+              Enter the TV's IP address. Your TV will show an <strong>Allow</strong> prompt — accept it with the
+              remote to pair. It appears here once paired (this can take up to 30 seconds).
+            </div>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <input
+                style={inputStyle}
+                type="text"
+                placeholder="TV IP (e.g. 192.168.1.60)"
+                value={samsungHost}
+                disabled={probing}
+                onChange={(e) => setSamsungHost(e.target.value)}
+                onFocus={handleInputFocus}
+                onBlur={handleInputBlur}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleDiscoverSamsung(); }}
+              />
+              <button
+                className="btn-primary"
+                style={{ flexShrink: 0, opacity: probing ? 0.5 : 1 }}
+                disabled={probing}
+                onClick={handleDiscoverSamsung}
               >
                 {probing ? 'Connecting…' : 'Discover'}
               </button>

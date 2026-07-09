@@ -106,6 +106,13 @@ const APP_DEFS: AppDef[] = [
     fields: [],
   },
   {
+    id: 'samsung',
+    name: 'Samsung TV',
+    icon: '\u{1F4FA}',
+    description: 'Samsung Tizen Smart TVs over the local network. Add a TV by IP on the Setup page and accept the Allow prompt on the TV.',
+    fields: [],
+  },
+  {
     id: 'dreo',
     name: 'Dreo',
     icon: '\u{1F4A8}',

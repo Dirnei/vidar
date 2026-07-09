@@ -1,0 +1,12 @@
+{
+  "device": {
+    "id": "uuid-1",
+    "name": "[TV] Living Room",
+    "modelName": "UE55TU7020",
+    "wifiMac": "AA:BB:CC:DD:EE:FF",
+    "PowerState": "on",
+    "TokenAuthSupport": "true",
+    "networkType": "wired",
+    "OS": "Tizen"
+  }
+}

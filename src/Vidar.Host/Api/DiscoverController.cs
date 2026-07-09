@@ -54,6 +54,24 @@ public sealed class DiscoverController : ControllerBase
         return Ok(new { status = "probing", host, message = $"Connecting to the printer at {host}; it will appear in the discovered list once it responds. Ensure LAN Mode is enabled." });
     }
 
+    // Samsung Tizen TVs are reached directly on the LAN. Like Bambu, the host holds no
+    // Samsung-specific probing logic — it routes the probe to the Samsung worker, which reads the
+    // TV's identity over REST, opens a pairing WebSocket (triggering the on-TV "Allow" prompt),
+    // captures the granted token, and publishes the TV into the discovered list asynchronously.
+    [HttpPost("samsung")]
+    public async Task<IActionResult> DiscoverSamsung([FromBody] DiscoverSamsungRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Host))
+            return BadRequest(new { error = "Host is required" });
+
+        var host = request.Host.Trim();
+        var pluginRegistry = await _pluginRegistryProvider.GetAsync();
+        pluginRegistry.Tell(new RouteToPlugin("samsung", new DiscoverSamsungDevice(host)));
+
+        _logger.LogInformation("Requested Samsung probe of {Host}", host);
+        return Ok(new { status = "probing", host, message = $"Connecting to the TV at {host}. Accept the Allow prompt on the TV with the remote; it will appear in the discovered list once paired." });
+    }
+
     [HttpPost("shelly")]
     public async Task<IActionResult> DiscoverShelly([FromBody] DiscoverShellyRequest request)
     {
@@ -291,3 +309,4 @@ public sealed class DiscoverController : ControllerBase
 
 public sealed record DiscoverShellyRequest(string Host);
 public sealed record DiscoverBambuRequest(string Host, string AccessCode);
+public sealed record DiscoverSamsungRequest(string Host);

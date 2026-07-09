@@ -1,0 +1,183 @@
+using Akka.Actor;
+using Akka.Cluster.Tools.PublishSubscribe;
+using Akka.Event;
+using Akka.Hosting;
+using Vidar.Core.Messages;
+using Vidar.Core.Sharding;
+
+namespace Vidar.Communication.Samsung;
+
+// One actor per accepted Samsung TV. Holds the persistent remote-control WebSocket and dispatches
+// commands to it (or a Wake-on-LAN packet for power-on). The local API is a virtual remote, so the
+// only readable state is power, polled from REST /api/v2/ every 10 s. Modelled on BambuDeviceActor:
+// all network I/O runs off the actor thread via PipeTo/ContinueWith so the mailbox never blocks.
+public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
+{
+    public ITimerScheduler Timers { get; set; } = null!;
+
+    private readonly ILoggingAdapter _log = Context.GetLogger();
+    private readonly IActorRef? _shardProxy;
+    private readonly IActorRef _mediator;
+    private readonly SamsungConfig _cfg;
+    private readonly Guid _deviceId;
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(5) };
+    // v1: the app_launch dropdown Options (built at discovery) and command resolution share ONE
+    // source — the curated catalog — so indices never diverge. Live installed-app refresh (with a
+    // capability re-publish to keep indices aligned) is deferred.
+    private readonly IReadOnlyList<string> _appIds = SamsungCapabilities.AppIds(SamsungAppCatalog.Default);
+
+    private SamsungRemoteClient? _remote;
+    private CancellationTokenSource? _receiveCts;
+    private bool _online;
+
+    private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(10);
+
+    private sealed class Connect { public static readonly Connect Instance = new(); }
+    private sealed class Reconnect { public static readonly Reconnect Instance = new(); }
+    private sealed class PollTick { public static readonly PollTick Instance = new(); }
+    private sealed record Connected(SamsungRemoteClient Client);
+    private sealed record ConnectFailed(string Error);
+    private sealed record PowerObserved(bool? On, bool Reachable);
+    private sealed class WsClosed { public static readonly WsClosed Instance = new(); }
+
+    public static Props Props(SamsungConfig cfg, Guid deviceId) =>
+        Akka.Actor.Props.Create(() => new SamsungTvDeviceActor(cfg, deviceId));
+
+    public SamsungTvDeviceActor(SamsungConfig cfg, Guid deviceId)
+    {
+        _cfg = cfg;
+        _deviceId = deviceId;
+
+        var registry = ActorRegistry.For(Context.System);
+        registry.TryGet<DeviceTwinRegion>(out _shardProxy); // guarded: unit tests construct without the shard proxy
+        _mediator = DistributedPubSub.Get(Context.System).Mediator;
+
+        ReceiveAsync<Connect>(_ => ConnectAsync());
+
+        Receive<Connected>(m =>
+        {
+            _remote = m.Client;
+            SetOnline(true);
+            _log.Info("Samsung TV {Name} connected ({Host})", _cfg.Name, _cfg.Host);
+        });
+
+        Receive<ConnectFailed>(m =>
+        {
+            _log.Warning("Samsung TV {Name} connect failed: {Error}", _cfg.Name, m.Error);
+            SetOnline(false);
+            Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay);
+        });
+
+        Receive<WsClosed>(_ =>
+        {
+            _remote = null;
+            SetOnline(false);
+            Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay);
+        });
+
+        Receive<Reconnect>(_ => Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay));
+
+        Receive<PollTick>(_ =>
+        {
+            var host = _cfg.Host;
+            var http = _http;
+            SamsungRestClient.FetchAsync(host, http)
+                .PipeTo(Self,
+                    success: info => new PowerObserved(info?.PowerOn, info is not null),
+                    failure: _ => new PowerObserved(null, false));
+        });
+
+        Receive<PowerObserved>(m =>
+        {
+            // Transport reachability drives online/offline independently of the socket, so a TV in
+            // standby (socket dropped, REST still answering on some models) can still report power.
+            if (m.On is bool on)
+                _shardProxy?.Tell(new DeviceStateUpdate(_deviceId, "power", on));
+        });
+
+        Receive<DeviceCommand>(cmd =>
+        {
+            var frame = SamsungCommandBuilder.Build(cmd.CapabilityKey, cmd.Value, _appIds);
+            if (frame is null) return; // read-only / unknown key — nothing to send
+
+            if (frame.Kind == SamsungFrameKind.WakeOnLan)
+            {
+                RunDetached(() => SamsungWakeOnLan.SendAsync(_cfg.Mac), $"WoL {_cfg.Name}");
+                return;
+            }
+
+            var remote = _remote;
+            if (remote is null || remote.State != System.Net.WebSockets.WebSocketState.Open)
+            {
+                // A missed remote press is low-stakes: nudge a reconnect and drop the key rather
+                // than queue/block. The next press after reconnect will land.
+                Self.Tell(Reconnect.Instance);
+                return;
+            }
+            RunDetached(() => remote.SendAsync(frame.Json), $"send {cmd.CapabilityKey} to {_cfg.Name}");
+        });
+    }
+
+    protected override void PreStart()
+    {
+        base.PreStart();
+        Self.Tell(Connect.Instance);
+        Timers.StartPeriodicTimer("poll", PollTick.Instance, TimeSpan.Zero, PollInterval);
+    }
+
+    protected override void PostStop()
+    {
+        _receiveCts?.Cancel();
+        try { _remote?.CloseAsync().GetAwaiter().GetResult(); } catch { }
+        _remote?.Dispose();
+        _http.Dispose();
+        base.PostStop();
+    }
+
+    private async Task ConnectAsync()
+    {
+        _receiveCts?.Cancel();
+        _remote?.Dispose();
+        _remote = null;
+
+        var client = new SamsungRemoteClient(_cfg.Host, "Vidar", string.IsNullOrEmpty(_cfg.Token) ? null : _cfg.Token);
+        using var timeout = new CancellationTokenSource(ConnectTimeout);
+        try
+        {
+            await client.ConnectAsync(timeout.Token);
+        }
+        catch (Exception ex)
+        {
+            client.Dispose();
+            Self.Tell(new ConnectFailed(ex.Message));
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _receiveCts = cts;
+        var self = Self;
+        // Background receive loop; when it returns (socket closed/faulted) tell the actor to reconnect.
+        _ = client.ReceiveLoopAsync(cts.Token).ContinueWith(_ => self.Tell(WsClosed.Instance), TaskScheduler.Default);
+
+        Self.Tell(new Connected(client));
+    }
+
+    private void RunDetached(Func<Task> action, string what)
+    {
+        action().ContinueWith(t =>
+        {
+            if (t.IsFaulted)
+                _log.Warning(t.Exception!.Flatten().InnerException, "Samsung {What} failed", what);
+        }, TaskScheduler.Default);
+    }
+
+    private void SetOnline(bool online)
+    {
+        if (_online == online) return;
+        _online = online;
+        _mediator.Tell(new Publish("application-status",
+            new ApplicationStatusUpdate($"samsung/{_cfg.DeviceId}", online ? "online" : "offline", 1)));
+    }
+}
