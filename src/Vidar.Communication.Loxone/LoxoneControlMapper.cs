@@ -75,7 +75,15 @@ public static class LoxoneControlMapper
             new CapabilityDescriptor
             {
                 Key = "climate_mode", Label = "Mode", Unit = UnitType.Number, Commandable = true,
-                Options = [new CapabilityOption(0, "Automatic"), new CapabilityOption(1, "Comfort"), new CapabilityOption(2, "Economy"), new CapabilityOption(3, "Off")],
+                // .ToList() rather than a collection expression: `[...]` compiles to the
+                // compiler-generated <>z__ReadOnlyArray<T>, which lives in THIS assembly.
+                // Newtonsoft writes that into $type, and the host - which has no reference
+                // to Vidar.Communication.Loxone - then fails to deserialize the whole
+                // registration message ("Could not load assembly").
+                Options = new List<CapabilityOption>
+                {
+                    new(0, "Automatic"), new(1, "Comfort"), new(2, "Economy"), new(3, "Off"),
+                },
             },
             new CapabilityDescriptor { Key = "valve", Label = "Valve", Unit = UnitType.Percent, Min = 0, Max = 100 },
         ],
