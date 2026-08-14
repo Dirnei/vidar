@@ -21,6 +21,7 @@ services:
       - mongodb
       - emqx
       - lighthouse
+    restart: unless-stopped
     environment:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-host
@@ -35,6 +36,7 @@ services:
       dockerfile: src/Vidar.Communication.Shelly/Dockerfile
     depends_on:
       - lighthouse
+    restart: unless-stopped
     environment:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-shelly
@@ -48,6 +50,7 @@ services:
       - lighthouse
     env_file:
       - .env
+    restart: unless-stopped
     environment:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-zigbee2mqtt
@@ -66,6 +69,7 @@ services:
       - lighthouse
     env_file:
       - .env
+    restart: unless-stopped
     environment:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-unifi
@@ -84,6 +88,7 @@ services:
       - lighthouse
     env_file:
       - .env
+    restart: unless-stopped
     environment:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-homeconnect
@@ -97,6 +102,7 @@ services:
       - lighthouse
     env_file:
       - .env
+    restart: unless-stopped
     environment:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-e3dc
@@ -340,6 +346,7 @@ services:
       - vidar-mongo-data:/data/db
     ports:
       - "5281:27017"
+    restart: unless-stopped
 
   emqx:
     image: emqx/emqx:latest
@@ -348,6 +355,7 @@ services:
     ports:
       - "5282:1883"
       - "5283:18083"
+    restart: unless-stopped
 
 volumes:
   vidar-mongo-data:
