@@ -277,7 +277,7 @@ services:
     environment:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-samsung
-      - VIDAR_AKKA_PORT=4066
+      - VIDAR_AKKA_PORT=4068
 
   dreo2mqtt:
     build:

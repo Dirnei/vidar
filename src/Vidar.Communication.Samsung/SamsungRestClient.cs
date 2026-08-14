@@ -6,7 +6,7 @@ namespace Vidar.Communication.Samsung;
 /// <paramref name="PowerOn"/> is null when the model doesn't report PowerState (fall back to
 /// "REST reachable ⇒ on").</summary>
 public sealed record SamsungDeviceInfo(
-    string Id, string Name, string Model, string Mac, bool? PowerOn, bool TokenAuth);
+    string Id, string Name, string Model, string Mac, bool? PowerOn, bool TokenAuth, bool FrameTv);
 
 public static class SamsungRestClient
 {
@@ -25,15 +25,38 @@ public static class SamsungRestClient
             if (d.TryGetProperty("PowerState", out var ps) && ps.ValueKind == JsonValueKind.String)
                 power = string.Equals(ps.GetString(), "on", StringComparison.OrdinalIgnoreCase);
 
-            var tokenAuth = d.TryGetProperty("TokenAuthSupport", out var ta)
-                && ta.ValueKind == JsonValueKind.String
-                && string.Equals(ta.GetString(), "true", StringComparison.OrdinalIgnoreCase);
+            bool Flag(string field) =>
+                d.TryGetProperty(field, out var e) && e.ValueKind == JsonValueKind.String
+                && string.Equals(e.GetString(), "true", StringComparison.OrdinalIgnoreCase);
 
-            return new SamsungDeviceInfo(Str("id"), Str("name"), Str("modelName"), Str("wifiMac"), power, tokenAuth);
+            // FrameTVSupport decides whether power needs the art-mode channel: a Frame reports
+            // PowerState "on" while showing art. See SamsungArtMode.
+            return new SamsungDeviceInfo(Str("id"), Str("name"), Str("modelName"), Str("wifiMac"),
+                power, Flag("TokenAuthSupport"), Flag("FrameTVSupport"));
         }
         catch (JsonException)
         {
             return null;
+        }
+    }
+
+    public static string AppUrl(string host, string appId) =>
+        $"http://{host}:8001/api/v2/applications/{appId}";
+
+    /// <summary>Launch an app. POST to the applications endpoint - the ed.apps.launch WebSocket
+    /// event is accepted but ignored by 2022+ Tizen models. Returns false on any transport failure
+    /// or non-success status.</summary>
+    public static async Task<bool> LaunchAppAsync(string host, string appId, HttpClient http,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var response = await http.PostAsync(AppUrl(host, appId), content: null, ct);
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException)
+        {
+            return false;
         }
     }
 

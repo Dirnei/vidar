@@ -2,7 +2,9 @@ using Vidar.Core.Capabilities;
 
 namespace Vidar.Communication.Samsung;
 
-// The Samsung local API is a virtual remote: state is power-only, everything else is a command.
+// The Samsung remote-control socket is a virtual remote: it takes key presses and reports nothing.
+// Readable state therefore comes from elsewhere - power from REST /api/v2/, art mode from the
+// art-app channel, volume/mute from UPnP RenderingControl. Everything else is command-only.
 // The set is fixed (independent of the payload); app_launch is the one dynamic capability, its
 // dropdown Options built from the TV's installed-app list (or the curated fallback).
 public static class SamsungCapabilities
@@ -12,9 +14,12 @@ public static class SamsungCapabilities
         var caps = new List<CapabilityDescriptor>
         {
             new() { Key = "power", Label = "Power", Unit = UnitType.OnOff, Commandable = true },
+            // Readable + settable via UPnP RenderingControl (see SamsungUpnp); the remote keys can
+            // only step, and report nothing back. The step keys stay for convenience.
+            new() { Key = "volume", Label = "Volume", Unit = UnitType.Percent, Commandable = true, Min = 0, Max = 100 },
+            new() { Key = "mute", Label = "Mute", Unit = UnitType.OnOff, Commandable = true },
             Cmd("volume_up", "Volume Up"),
             Cmd("volume_down", "Volume Down"),
-            Cmd("mute", "Mute"),
             Cmd("channel_up", "Channel Up"),
             Cmd("channel_down", "Channel Down"),
             Cmd("media_play", "Play"),

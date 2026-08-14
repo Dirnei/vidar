@@ -8,4 +8,5 @@ public sealed record SamsungConfig(
     string Mac,        // for Wake-on-LAN power-on
     string Token,      // pairing token captured from the on-TV "Allow" prompt
     string Model,
-    string Name);
+    string Name,
+    bool FrameTv = false); // The Frame: art mode must be consulted to read power (SamsungArtMode)

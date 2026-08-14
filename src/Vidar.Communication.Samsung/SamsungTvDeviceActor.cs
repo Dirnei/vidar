@@ -30,6 +30,20 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
     private CancellationTokenSource? _receiveCts;
     private bool _online;
 
+    // Frame TVs only: last known art-mode state (null = not yet known). Art mode counts as
+    // powered off, because the TV stays awake and reports PowerState "on" while showing art.
+    private SamsungRemoteClient? _art;
+    private CancellationTokenSource? _artCts;
+    private bool? _artModeOn;
+    private int _artRequestId;
+    private bool? _lastPowerState;
+    private int? _lastVolume;
+    private bool? _lastMute;
+    // Seeded from the persisted config, but re-learned from every REST poll: devices onboarded
+    // before this setting existed have no "frameTv" in their stored settings, and FrameTVSupport
+    // is in the poll response anyway. Learning it live avoids needing a re-onboard.
+    private bool _frameTv;
+
     private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(10);
@@ -37,10 +51,15 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
     private sealed class Connect { public static readonly Connect Instance = new(); }
     private sealed class Reconnect { public static readonly Reconnect Instance = new(); }
     private sealed class PollTick { public static readonly PollTick Instance = new(); }
+    private sealed class ConnectArt { public static readonly ConnectArt Instance = new(); }
     private sealed record Connected(SamsungRemoteClient Client);
     private sealed record ConnectFailed(string Error);
-    private sealed record PowerObserved(bool? On, bool Reachable);
+    private sealed record PowerObserved(bool? On, bool Reachable, bool FrameTv);
     private sealed class WsClosed { public static readonly WsClosed Instance = new(); }
+    private sealed record ArtConnected(SamsungRemoteClient Client);
+    private sealed record ArtFrame(string Json);
+    private sealed record VolumeObserved(int? Level);
+    private sealed record MuteObserved(bool? Muted);
 
     public static Props Props(SamsungConfig cfg, Guid deviceId) =>
         Akka.Actor.Props.Create(() => new SamsungTvDeviceActor(cfg, deviceId));
@@ -49,6 +68,7 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
     {
         _cfg = cfg;
         _deviceId = deviceId;
+        _frameTv = cfg.FrameTv;
 
         var registry = ActorRegistry.For(Context.System);
         registry.TryGet<DeviceTwinRegion>(out _shardProxy); // guarded: unit tests construct without the shard proxy
@@ -61,6 +81,24 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
             _remote = m.Client;
             SetOnline(true);
             _log.Info("Samsung TV {Name} connected ({Host})", _cfg.Name, _cfg.Host);
+            if (_frameTv) Self.Tell(ConnectArt.Instance);
+        });
+
+        ReceiveAsync<ConnectArt>(_ => ConnectArtAsync());
+
+        Receive<ArtConnected>(m =>
+        {
+            _art = m.Client;
+            _log.Info("Samsung TV {Name} art-mode channel connected", _cfg.Name);
+            RequestArtStatus();
+        });
+
+        Receive<ArtFrame>(m =>
+        {
+            if (SamsungArtMode.ParseArtMode(m.Json) is not bool art || art == _artModeOn) return;
+            _artModeOn = art;
+            _log.Info("Samsung TV {Name} art mode {State}", _cfg.Name, art ? "on" : "off");
+            PublishPower();
         });
 
         Receive<ConnectFailed>(m =>
@@ -73,6 +111,7 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         Receive<WsClosed>(_ =>
         {
             _remote = null;
+            CloseArt();
             SetOnline(false);
             Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay);
         });
@@ -85,26 +124,97 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
             var http = _http;
             SamsungRestClient.FetchAsync(host, http)
                 .PipeTo(Self,
-                    success: info => new PowerObserved(info?.PowerOn, info is not null),
-                    failure: _ => new PowerObserved(null, false));
+                    success: info => new PowerObserved(info?.PowerOn, info is not null, info?.FrameTv ?? false),
+                    failure: _ => new PowerObserved(null, false, false));
+
+            // Frames also push art_mode_changed, but poll too so a missed event self-corrects.
+            RequestArtStatus();
+
+            // Volume/mute live on UPnP, not the remote socket - they have to be polled.
+            SamsungUpnp.GetVolumeAsync(host, http)
+                .PipeTo(Self, success: v => new VolumeObserved(v));
+            SamsungUpnp.GetMuteAsync(host, http)
+                .PipeTo(Self, success: m => new MuteObserved(m));
+        });
+
+        // Republished on every tick, not only on change: the twin's state is rebuilt when this actor
+        // re-registers, and a publish-on-change value that never changes would then never reappear
+        // (volume sat at 20 and silently vanished from the UI). Same reasoning as PublishPower.
+        Receive<VolumeObserved>(m =>
+        {
+            if (m.Level is not int level) return;
+            _lastVolume = level;
+            _shardProxy?.Tell(new DeviceStateUpdate(_deviceId, "volume", level));
+        });
+
+        Receive<MuteObserved>(m =>
+        {
+            if (m.Muted is not bool muted) return;
+            _lastMute = muted;
+            _shardProxy?.Tell(new DeviceStateUpdate(_deviceId, "mute", muted));
         });
 
         Receive<PowerObserved>(m =>
         {
             // Transport reachability drives online/offline independently of the socket, so a TV in
             // standby (socket dropped, REST still answering on some models) can still report power.
-            if (m.On is bool on)
-                _shardProxy?.Tell(new DeviceStateUpdate(_deviceId, "power", on));
+            _lastPowerState = m.On;
+
+            // Only ever latch Frame support ON (an unreachable poll reports false, which must not
+            // clear it). Opens the art channel the first time we learn this is a Frame.
+            if (m.Reachable && m.FrameTv && !_frameTv)
+            {
+                _frameTv = true;
+                _log.Info("Samsung TV {Name} is a Frame; art mode decides power", _cfg.Name);
+            }
+            if (_frameTv && _art is null && _remote is not null)
+                Self.Tell(ConnectArt.Instance);
+
+            PublishPower();
         });
 
         Receive<DeviceCommand>(cmd =>
         {
-            var frame = SamsungCommandBuilder.Build(cmd.CapabilityKey, cmd.Value, _appIds);
+            // An open remote socket means the TV is awake (Art Mode included), so power-on can be a
+            // key press rather than a magic packet.
+            var awake = _remote is { State: System.Net.WebSockets.WebSocketState.Open };
+            var frame = SamsungCommandBuilder.Build(cmd.CapabilityKey, cmd.Value, _appIds, awake);
             if (frame is null) return; // read-only / unknown key — nothing to send
 
             if (frame.Kind == SamsungFrameKind.WakeOnLan)
             {
-                RunDetached(() => SamsungWakeOnLan.SendAsync(_cfg.Mac), $"WoL {_cfg.Name}");
+                RunDetached(() => SamsungWakeOnLan.SendAsync(_cfg.Mac, _cfg.Host), $"WoL {_cfg.Name}");
+                return;
+            }
+
+            if (frame.Kind is SamsungFrameKind.SetVolume or SamsungFrameKind.SetMute)
+            {
+                var host = _cfg.Host;
+                var http = _http;
+                var kind = frame.Kind;
+                var n = frame.Number;
+                var self = Self; // captured up front: Self must not be touched after an await
+                RunDetached(async () =>
+                {
+                    var ok = kind == SamsungFrameKind.SetVolume
+                        ? await SamsungUpnp.SetVolumeAsync(host, n, http)
+                        : await SamsungUpnp.SetMuteAsync(host, n != 0, http);
+                    // Re-read rather than assume the TV accepted the value.
+                    if (ok) self.Tell(PollTick.Instance);
+                }, $"{frame.Kind} on {_cfg.Name}");
+                return;
+            }
+
+            if (frame.Kind == SamsungFrameKind.AppLaunch)
+            {
+                var appId = frame.AppId!;
+                var host = _cfg.Host;
+                var http = _http;
+                RunDetached(async () =>
+                {
+                    if (!await SamsungRestClient.LaunchAppAsync(host, appId, http))
+                        _log.Warning("Samsung app {AppId} launch rejected by {Name}", appId, _cfg.Name);
+                }, $"launch {appId} on {_cfg.Name}");
                 return;
             }
 
@@ -132,6 +242,8 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         _receiveCts?.Cancel();
         try { _remote?.CloseAsync().GetAwaiter().GetResult(); } catch { }
         _remote?.Dispose();
+        try { _art?.CloseAsync().GetAwaiter().GetResult(); } catch { }
+        CloseArt();
         _http.Dispose();
         base.PostStop();
     }
@@ -162,6 +274,60 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         _ = client.ReceiveLoopAsync(cts.Token).ContinueWith(_ => self.Tell(WsClosed.Instance), TaskScheduler.Default);
 
         Self.Tell(new Connected(client));
+    }
+
+    // The Frame's art-mode channel. Failure here is non-fatal: power simply falls back to the
+    // plain REST reading (SamsungArtMode.ResolvePower), which is what non-Frame models use.
+    private async Task ConnectArtAsync()
+    {
+        CloseArt();
+        if (!_frameTv) return;
+
+        var client = SamsungRemoteClient.ForArtChannel(
+            _cfg.Host, "Vidar", string.IsNullOrEmpty(_cfg.Token) ? null : _cfg.Token);
+        using var timeout = new CancellationTokenSource(ConnectTimeout);
+        try
+        {
+            await client.ConnectAsync(timeout.Token);
+        }
+        catch (Exception ex)
+        {
+            client.Dispose();
+            _log.Warning("Samsung TV {Name} art-mode channel failed: {Error}", _cfg.Name, ex.Message);
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _artCts = cts;
+        var self = Self;
+        client.MessageReceived += json => self.Tell(new ArtFrame(json));
+        _ = client.ReceiveLoopAsync(cts.Token);
+
+        self.Tell(new ArtConnected(client));
+    }
+
+    private void RequestArtStatus()
+    {
+        var art = _art;
+        if (art is null || art.State != System.Net.WebSockets.WebSocketState.Open) return;
+        var id = $"vidar-{Interlocked.Increment(ref _artRequestId)}";
+        RunDetached(() => art.SendAsync(SamsungArtMode.StatusRequest(id)), $"art status {_cfg.Name}");
+    }
+
+    private void CloseArt()
+    {
+        _artCts?.Cancel();
+        _artCts = null;
+        _art?.Dispose();
+        _art = null;
+        _artModeOn = null; // unknown again until the channel reports; power falls back to REST
+    }
+
+    // Resolved power: on a Frame, art mode reads as off even though PowerState stays "on".
+    private void PublishPower()
+    {
+        if (SamsungArtMode.ResolvePower(_lastPowerState, _frameTv, _artModeOn) is bool on)
+            _shardProxy?.Tell(new DeviceStateUpdate(_deviceId, "power", on));
     }
 
     private void RunDetached(Func<Task> action, string what)

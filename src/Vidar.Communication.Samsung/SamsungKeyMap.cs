@@ -8,7 +8,8 @@ public static class SamsungKeyMap
     {
         ["volume_up"] = "KEY_VOLUP",
         ["volume_down"] = "KEY_VOLDOWN",
-        ["mute"] = "KEY_MUTE",
+        // No "mute" here: it is a stateful UPnP SetMute capability, not a KEY_MUTE toggle, so the
+        // command builder intercepts it before this lookup. Two paths for one control invites drift.
         ["channel_up"] = "KEY_CHUP",
         ["channel_down"] = "KEY_CHDOWN",
         ["media_play"] = "KEY_PLAY",

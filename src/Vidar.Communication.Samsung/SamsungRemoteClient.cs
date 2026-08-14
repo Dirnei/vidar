@@ -17,6 +17,9 @@ public sealed class SamsungRemoteClient : IDisposable
     private readonly ClientWebSocket _ws = new();
     private readonly string _host;
     private readonly string _name;
+    // Non-null only for a non-default channel (the Frame's art-app channel); the remote-control
+    // channel keeps building its URL at connect time so a token captured during pairing is used.
+    private readonly Uri? _url;
 
     public string? Token { get; private set; }
     public event Action<string>? MessageReceived;
@@ -29,6 +32,14 @@ public sealed class SamsungRemoteClient : IDisposable
         _ws.Options.RemoteCertificateValidationCallback =
             (_, _, _, _) => true; // TV presents a self-signed cert; trust it on the LAN (Bambu posture).
     }
+
+    private SamsungRemoteClient(string host, string name, string? token, Uri url)
+        : this(host, name, token) => _url = url;
+
+    /// <summary>A client bound to the Frame's art-mode channel instead of the remote control one.
+    /// Same socket handling, different URL - see <see cref="SamsungArtMode"/>.</summary>
+    public static SamsungRemoteClient ForArtChannel(string host, string name, string? token) =>
+        new(host, name, token, SamsungArtMode.BuildUrl(host, name, token));
 
     public static Uri BuildUrl(string host, string name, string? token)
     {
@@ -59,7 +70,7 @@ public sealed class SamsungRemoteClient : IDisposable
     }
 
     public Task ConnectAsync(CancellationToken ct) =>
-        _ws.ConnectAsync(BuildUrl(_host, _name, Token), ct);
+        _ws.ConnectAsync(_url ?? BuildUrl(_host, _name, Token), ct);
 
     public Task SendAsync(string json, CancellationToken ct = default) =>
         _ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, ct);

@@ -63,6 +63,7 @@ public sealed class SamsungBridgeActor : PluginActorBase
                     ["token"] = r.Token!,
                     ["model"] = r.Info.Model,
                     ["name"] = name,
+                    ["frameTv"] = r.Info.FrameTv ? "true" : "false",
                 });
             Log.Info("Discovered Samsung TV {Name} ({NativeId}) at {Host}", name, nativeId, r.Host);
         });
@@ -101,7 +102,8 @@ public sealed class SamsungBridgeActor : PluginActorBase
             s.GetValueOrDefault("mac", ""),
             s.GetValueOrDefault("token", ""),
             s.GetValueOrDefault("model", ""),
-            s.GetValueOrDefault("name", reg.NativeId));
+            s.GetValueOrDefault("name", reg.NativeId),
+            string.Equals(s.GetValueOrDefault("frameTv", ""), "true", StringComparison.OrdinalIgnoreCase));
     }
 
     // ── Spawn / restart (mirrors BambuBridgeActor) ──────────────────────────

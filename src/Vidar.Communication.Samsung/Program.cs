@@ -9,7 +9,7 @@ var builder = Host.CreateApplicationBuilder(args);
 
 var clusterSeed = Environment.GetEnvironmentVariable("VIDAR_CLUSTER_SEED") ?? "localhost:4053";
 var hostname = Environment.GetEnvironmentVariable("VIDAR_HOSTNAME") ?? "localhost";
-var port = int.Parse(Environment.GetEnvironmentVariable("VIDAR_AKKA_PORT") ?? "4066");
+var port = int.Parse(Environment.GetEnvironmentVariable("VIDAR_AKKA_PORT") ?? "4068");
 
 builder.Services.AddAkka("vidar", (configBuilder, sp) =>
 {

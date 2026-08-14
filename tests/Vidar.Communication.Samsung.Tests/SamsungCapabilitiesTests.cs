@@ -21,6 +21,27 @@ public class SamsungCapabilitiesTests
     }
 
     [Fact]
+    public void Volume_and_mute_are_readable_state_not_fire_and_forget_actions()
+    {
+        // Both are backed by UPnP RenderingControl, so they carry real state and take a value -
+        // unlike the volume_up/down step keys, which report nothing.
+        var caps = SamsungCapabilities.Build(SamsungAppCatalog.Default);
+
+        var volume = caps.Single(c => c.Key == "volume");
+        Assert.Equal(UnitType.Percent, volume.Unit);
+        Assert.True(volume.Commandable);
+        Assert.Equal(0, volume.Min);
+        Assert.Equal(100, volume.Max);
+
+        var mute = caps.Single(c => c.Key == "mute");
+        Assert.Equal(UnitType.OnOff, mute.Unit);
+        Assert.True(mute.Commandable);
+
+        // the step keys remain, as plain actions
+        Assert.Equal(UnitType.Action, caps.Single(c => c.Key == "volume_up").Unit);
+    }
+
+    [Fact]
     public void AppLaunch_options_come_from_app_list()
     {
         var apps = new (string, string)[] { ("111", "Netflix"), ("222", "YouTube") };
