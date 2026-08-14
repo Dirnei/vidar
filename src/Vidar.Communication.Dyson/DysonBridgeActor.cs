@@ -29,6 +29,10 @@ public sealed class DysonBridgeActor : PluginActorBase
     // Pending restarts waiting for old child to terminate: serial → (new cred, deviceId)
     private readonly Dictionary<string, (DysonDeviceCredential Cred, Guid DeviceId)> _pendingRestarts = new();
 
+    // Whether the MyDyson account has been onboarded (a token is present in settings).
+    // Kept as a field so status can be republished from callbacks that have no settings.
+    private bool _onboarded;
+
     public DysonBridgeActor(string brokerHost, int brokerPort, string baseTopic)
     {
         _brokerHost = brokerHost;
@@ -79,7 +83,7 @@ public sealed class DysonBridgeActor : PluginActorBase
         if (enabled)
             DiscoverAll();
 
-        PublishStatus("running", _children.Count);
+        PublishRunState();
     }
 
     protected override void OnConfigChanged(bool enabled, Dictionary<string, string> settings)
@@ -92,7 +96,7 @@ public sealed class DysonBridgeActor : PluginActorBase
 
         RefreshManifest(settings);
         DiscoverAll();
-        PublishStatus("running", _children.Count);
+        PublishRunState();
     }
 
     // Called by base after it records the device in _configuredDevices
@@ -106,16 +110,28 @@ public sealed class DysonBridgeActor : PluginActorBase
             return;
 
         SpawnOrRestartChild(nativeId, deviceId);
-        PublishStatus("running", _children.Count);
+        PublishRunState();
     }
 
     // ── Manifest / discovery helpers ────────────────────────────────────────
 
     private void RefreshManifest(Dictionary<string, string> settings)
     {
+        _onboarded = AccountToken(settings) is not null;
         _manifest.Clear();
         foreach (var (cred, name) in ParseManifestInternal(settings))
             _manifest[cred.Serial] = (cred, name);
+    }
+
+    // Without an account token nothing can work - dyson2mqtt sits idle waiting for
+    // onboarding - so report "unconfigured" instead of "running". The frontend already
+    // renders that status and the accompanying message on the applications page.
+    private void PublishRunState()
+    {
+        if (_onboarded)
+            PublishStatus("running", _children.Count);
+        else
+            PublishStatus("unconfigured", 0, "Not onboarded - sign in to MyDyson");
     }
 
     private void DiscoverAll()

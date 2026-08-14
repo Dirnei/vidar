@@ -29,6 +29,9 @@ Everything is configured by environment variables (12-factor); nothing is hard-c
                          (overrides Mongo / API discovery)
     DYSON_API_BASE       default "https://appapi.cp.dyson.com"
     DYSON_POLL_INTERVAL  seconds between CURRENT-STATE requests, default "30"
+    DYSON_CONFIG_POLL_INTERVAL
+                         seconds between re-checks for an onboarded account while
+                         none is configured yet, default "30"
 
   Mongo (only used when DYSON_TOKEN is unset - lets it "just work" in the Vidar stack):
     MONGO_URI            default "mongodb://mongodb:27017"
@@ -36,7 +39,6 @@ Everything is configured by environment variables (12-factor); nothing is hard-c
 """
 import json
 import os
-import sys
 import threading
 import time
 
@@ -45,6 +47,9 @@ import requests
 
 API_BASE = os.environ.get("DYSON_API_BASE", "https://appapi.cp.dyson.com").rstrip("/")
 POLL_INTERVAL = int(os.environ.get("DYSON_POLL_INTERVAL", "30"))
+# Separate from POLL_INTERVAL (which paces CURRENT-STATE requests): how often to re-check
+# for an onboarded account while none is configured yet.
+CONFIG_POLL_INTERVAL = int(os.environ.get("DYSON_CONFIG_POLL_INTERVAL", "30"))
 BASE_TOPIC = os.environ.get("MQTT_BASE_TOPIC", "dyson2mqtt").strip("/")
 
 MQTT_HOST = os.environ.get("MQTT_HOST", "emqx")
@@ -61,7 +66,12 @@ def log(*a):
 
 def load_account():
     """Return (token, [(serial, product), ...]). Token from env or Mongo; devices from
-    env override, Mongo manifest, or the Dyson account API."""
+    env override, Mongo manifest, or the Dyson account API.
+
+    Returns (None, []) when nothing is onboarded yet. This never exits: the container
+    must stay up and keep reporting its state so onboarding can happen while it runs
+    (same reasoning as dreo2mqtt - see its main() comment).
+    """
     token = os.environ.get("DYSON_TOKEN")
     devices = parse_devices_env()
 
@@ -71,15 +81,11 @@ def load_account():
         devices = devices or devices_m
 
     if not token:
-        log("FATAL: no Dyson token (set DYSON_TOKEN or provide Mongo with a dyson config)")
-        sys.exit(2)
+        return None, []
 
     if not devices:
         devices = fetch_devices_from_api(token)
 
-    if not devices:
-        log("FATAL: no Dyson devices found")
-        sys.exit(2)
     return token, devices
 
 
@@ -95,19 +101,24 @@ def parse_devices_env():
     return out
 
 
-def load_from_mongo():
+def _mongo_integration():
+    """Fetch the dyson integration document, or None if unavailable/absent."""
     try:
         from pymongo import MongoClient
     except ImportError:
-        return None, []
+        return None
     uri = os.environ.get("MONGO_URI", "mongodb://mongodb:27017")
     db = os.environ.get("MONGO_DB", "vidar")
     try:
         client = MongoClient(uri, serverSelectionTimeoutMS=5000)
-        cfg = client[db]["integrations"].find_one({"_id": "dyson"})
+        return client[db]["integrations"].find_one({"_id": "dyson"})
     except Exception as e:  # noqa: BLE001
         log("Mongo read failed:", e)
-        return None, []
+        return None
+
+
+def load_from_mongo():
+    cfg = _mongo_integration()
     if not cfg:
         return None, []
     settings = cfg.get("Settings", {}) or {}
@@ -273,9 +284,7 @@ class DeviceBridge:
 
 
 def main():
-    token, devices = load_account()
-    log(f"dyson2mqtt: {len(devices)} device(s); broker {MQTT_HOST}:{MQTT_PORT} "
-        f"base '{BASE_TOPIC}'")
+    log(f"dyson2mqtt: broker {MQTT_HOST}:{MQTT_PORT} base '{BASE_TOPIC}'")
 
     bridges = {}
 
@@ -298,17 +307,36 @@ def main():
 
     target.on_connect = on_target_connect
     target.on_message = on_target_message
-    target.connect(MQTT_HOST, MQTT_PORT, keepalive=30)
+
+    # EMQX may not be ready the instant this starts; retry the broker connect.
+    while True:
+        try:
+            target.connect(MQTT_HOST, MQTT_PORT, keepalive=30)
+            break
+        except Exception as e:  # noqa: BLE001
+            log(f"broker connect failed ({e}); retry in 5s")
+            time.sleep(5)
     target.loop_start()
 
-    for serial, product in devices:
-        b = DeviceBridge(token, serial, product, target)
-        bridges[serial] = b
-        b.start()
-
+    # Wait for onboarding instead of exiting. The token lands in Mongo when the user
+    # signs in to MyDyson, and the bridges start on the next poll - no container
+    # restart needed. Exiting here is what made this crash-loop before onboarding.
+    logged_waiting = False
     try:
         while True:
-            time.sleep(3600)
+            if not bridges:
+                token, devices = load_account()
+                if token and devices:
+                    for serial, product in devices:
+                        b = DeviceBridge(token, serial, product, target)
+                        bridges[serial] = b
+                        b.start()
+                    log(f"started {len(bridges)} device bridge(s)")
+                    logged_waiting = False
+                elif not logged_waiting:
+                    log("no Dyson token/devices yet; waiting for onboarding")
+                    logged_waiting = True
+            time.sleep(CONFIG_POLL_INTERVAL)
     except KeyboardInterrupt:
         for b in bridges.values():
             b.stop()
