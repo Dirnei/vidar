@@ -43,15 +43,28 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
     // before this setting existed have no "frameTv" in their stored settings, and FrameTVSupport
     // is in the poll response anyway. Learning it live avoids needing a re-onboard.
     private bool _frameTv;
+    private bool _reachable;
+    private int _announcesSent;
 
     private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(10);
 
+    // Capability announcements go out over DistributedPubSub, whose subscriber registry has to
+    // gossip to this node before a publish reaches anyone — a publish with no subscriber yet is
+    // dropped silently (observed: DeviceDiscovered dead-lettered 2 s after the worker joined). So
+    // the announcement waits well past cluster settling, and repeats a few times because there is
+    // no ack to confirm delivery. The receiving end upserts, so repeats are free.
+    private static readonly TimeSpan DefaultAnnounceDelay = TimeSpan.FromSeconds(20);
+    private const int AnnounceAttempts = 3;
+    private readonly TimeSpan _announceDelay;
+
     private sealed class Connect { public static readonly Connect Instance = new(); }
     private sealed class Reconnect { public static readonly Reconnect Instance = new(); }
     private sealed class PollTick { public static readonly PollTick Instance = new(); }
     private sealed class ConnectArt { public static readonly ConnectArt Instance = new(); }
+    private sealed class AnnounceTick { public static readonly AnnounceTick Instance = new(); }
+    private sealed class ArtStatusTick { public static readonly ArtStatusTick Instance = new(); }
     private sealed record Connected(SamsungRemoteClient Client);
     private sealed record ConnectFailed(string Error);
     private sealed record PowerObserved(bool? On, bool Reachable, bool FrameTv);
@@ -61,14 +74,15 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
     private sealed record VolumeObserved(int? Level);
     private sealed record MuteObserved(bool? Muted);
 
-    public static Props Props(SamsungConfig cfg, Guid deviceId) =>
-        Akka.Actor.Props.Create(() => new SamsungTvDeviceActor(cfg, deviceId));
+    public static Props Props(SamsungConfig cfg, Guid deviceId, TimeSpan? announceDelay = null) =>
+        Akka.Actor.Props.Create(() => new SamsungTvDeviceActor(cfg, deviceId, announceDelay));
 
-    public SamsungTvDeviceActor(SamsungConfig cfg, Guid deviceId)
+    public SamsungTvDeviceActor(SamsungConfig cfg, Guid deviceId, TimeSpan? announceDelay = null)
     {
         _cfg = cfg;
         _deviceId = deviceId;
         _frameTv = cfg.FrameTv;
+        _announceDelay = announceDelay ?? DefaultAnnounceDelay;
 
         var registry = ActorRegistry.For(Context.System);
         registry.TryGet<DeviceTwinRegion>(out _shardProxy); // guarded: unit tests construct without the shard proxy
@@ -91,14 +105,34 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
             _art = m.Client;
             _log.Info("Samsung TV {Name} art-mode channel connected", _cfg.Name);
             RequestArtStatus();
+            // That request is dropped if the socket is still completing its channel handshake, and
+            // until art mode is known a Frame showing art resolves to "on" from the REST reading
+            // alone. Asking again shortly closes that window to seconds instead of a poll interval.
+            Timers.StartSingleTimer("art-init", ArtStatusTick.Instance, TimeSpan.FromSeconds(2));
         });
+
+        Receive<ArtStatusTick>(_ => RequestArtStatus());
 
         Receive<ArtFrame>(m =>
         {
-            if (SamsungArtMode.ParseArtMode(m.Json) is not bool art || art == _artModeOn) return;
+            if (SamsungArtMode.ParseArtMode(m.Json) is not bool art) return;
+            if (art != _artModeOn)
+                _log.Info("Samsung TV {Name} art mode {State}", _cfg.Name, art ? "on" : "off");
             _artModeOn = art;
-            _log.Info("Samsung TV {Name} art mode {State}", _cfg.Name, art ? "on" : "off");
+            // Republished on every observation rather than only on change, for the same reason as
+            // VolumeObserved below: a value that never changes would never reappear in a rebuilt twin.
+            _shardProxy?.Tell(new DeviceStateUpdate(_deviceId, "art_mode", art));
             PublishPower();
+        });
+
+        // Announce what this TV turned out to be, so the host can bring a stale capability set up
+        // to date. Held back until the TV has actually answered: announcing a default frameTv=false
+        // for a TV we never reached would strip a Frame of its Art Mode toggle.
+        Receive<AnnounceTick>(_ =>
+        {
+            if (!_reachable) return;
+            Context.Parent.Tell(new SamsungBridgeActor.SamsungCapabilitiesLearned(_cfg.DeviceId, _frameTv));
+            if (++_announcesSent >= AnnounceAttempts) Timers.Cancel("announce");
         });
 
         Receive<ConnectFailed>(m =>
@@ -170,6 +204,8 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
             if (_frameTv && _art is null && _remote is not null)
                 Self.Tell(ConnectArt.Instance);
 
+            _reachable = m.Reachable;
+
             PublishPower();
         });
 
@@ -205,6 +241,23 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
                 return;
             }
 
+            if (frame.Kind == SamsungFrameKind.SetArtMode)
+            {
+                var art = _art;
+                if (art is null || art.State != System.Net.WebSockets.WebSocketState.Open)
+                {
+                    _log.Warning("Samsung TV {Name}: art mode requested but the art channel is closed", _cfg.Name);
+                    return;
+                }
+                var json = SamsungArtMode.SetRequest($"vidar-{Interlocked.Increment(ref _artRequestId)}",
+                    frame.Number != 0);
+                RunDetached(() => art.SendAsync(json), $"set art mode on {_cfg.Name}");
+                // Sending only puts bytes on the socket, so read the state back rather than assume.
+                // The TV usually pushes art_mode_changed too; this covers the models that don't.
+                Timers.StartSingleTimer("art-verify", PollTick.Instance, TimeSpan.FromSeconds(2));
+                return;
+            }
+
             if (frame.Kind == SamsungFrameKind.AppLaunch)
             {
                 var appId = frame.AppId!;
@@ -235,6 +288,7 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         base.PreStart();
         Self.Tell(Connect.Instance);
         Timers.StartPeriodicTimer("poll", PollTick.Instance, TimeSpan.Zero, PollInterval);
+        Timers.StartPeriodicTimer("announce", AnnounceTick.Instance, _announceDelay, _announceDelay);
     }
 
     protected override void PostStop()

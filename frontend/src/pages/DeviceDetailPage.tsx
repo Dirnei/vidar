@@ -16,6 +16,7 @@ import { VacuumCard } from '../components/VacuumCard';
 import { BambuPrinterCard } from '../components/BambuPrinterCard';
 import { ClimateCard } from '../components/ClimateCard';
 import { SpotifyPlayerCard } from '../components/SpotifyPlayerCard';
+import { SamsungTvCard } from '../components/SamsungTvCard';
 
 export function DeviceDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -328,6 +329,11 @@ export function DeviceDetailPage() {
           {device.communicationType === 'spotify' ? (
             <div style={{ gridColumn: '1 / -1' }}>
               <SpotifyPlayerCard device={device} state={state} cmd={cmd} />
+            </div>
+          ) : device.communicationType === 'samsung' ? (
+            // The TV's ~25 capabilities are all consumed by the card (a remote, not 25 tiles).
+            <div style={{ gridColumn: '1 / -1' }}>
+              <SamsungTvCard device={device} state={state} cmd={cmd} />
             </div>
           ) : device.communicationType === 'bambu' ? (
             <div style={{ gridColumn: '1 / -1' }}>

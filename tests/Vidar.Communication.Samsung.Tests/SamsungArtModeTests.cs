@@ -38,6 +38,46 @@ public class SamsungArtModeTests
         Assert.Equal("req-1", innerDoc.RootElement.GetProperty("id").GetString());
     }
 
+    // ── Set request frame ───────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(true, "on")]
+    [InlineData(false, "off")]
+    public void SetRequest_emits_set_artmode_status_with_nested_json_data(bool on, string expected)
+    {
+        var json = SamsungArtMode.SetRequest("req-7", on);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        // Same envelope as StatusRequest — only the inner document differs.
+        Assert.Equal("ms.channel.emit", root.GetProperty("method").GetString());
+        var p = root.GetProperty("params");
+        Assert.Equal("art_app_request", p.GetProperty("event").GetString());
+        Assert.Equal("host", p.GetProperty("to").GetString());
+
+        var inner = p.GetProperty("data").GetString()!;
+        using var innerDoc = System.Text.Json.JsonDocument.Parse(inner);
+        Assert.Equal("set_artmode_status", innerDoc.RootElement.GetProperty("request").GetString());
+        Assert.Equal(expected, innerDoc.RootElement.GetProperty("value").GetString());
+        Assert.Equal("req-7", innerDoc.RootElement.GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public void SetRequest_round_trips_through_ParseArtMode_shape()
+    {
+        // The TV echoes the same value field back on the status channel, so what we send and what
+        // we parse must agree on the vocabulary ("on"/"off", not true/false).
+        var sent = SamsungArtMode.SetRequest("req-8", true);
+        using var doc = System.Text.Json.JsonDocument.Parse(sent);
+        var inner = doc.RootElement.GetProperty("params").GetProperty("data").GetString()!;
+        var echoed = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            @event = "d2d_service_message",
+            data = inner,
+        });
+        Assert.True(SamsungArtMode.ParseArtMode(echoed));
+    }
+
     // ── Parsing replies / events ────────────────────────────────────────────
 
     [Fact]

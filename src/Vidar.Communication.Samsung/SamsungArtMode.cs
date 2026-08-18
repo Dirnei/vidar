@@ -40,6 +40,25 @@ public static class SamsungArtMode
         });
     }
 
+    /// <summary>The frame that puts the TV into (or out of) art mode. Same envelope and same
+    /// on/off vocabulary as <see cref="StatusRequest"/> — the TV echoes the value back on the
+    /// status channel, so <see cref="ParseArtMode"/> reads exactly what this writes.</summary>
+    public static string SetRequest(string id, bool on)
+    {
+        var inner = JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["request"] = "set_artmode_status",
+            ["value"] = on ? "on" : "off",
+            ["id"] = id,
+        });
+
+        return JsonSerializer.Serialize(new
+        {
+            method = "ms.channel.emit",
+            @params = new { @event = "art_app_request", to = "host", data = inner },
+        });
+    }
+
     /// <summary>Returns true when the TV reports art mode ON, false when OFF, null for any frame
     /// that carries no art-mode state (other events, malformed payloads).</summary>
     public static bool? ParseArtMode(string json)

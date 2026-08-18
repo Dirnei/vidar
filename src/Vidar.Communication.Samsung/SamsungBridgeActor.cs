@@ -18,10 +18,17 @@ public sealed class SamsungBridgeActor : PluginActorBase
     private readonly Dictionary<string, IActorRef> _children = new();   // deviceId(nativeId) -> child
     private readonly Dictionary<IActorRef, string> _childIds = new();
     private readonly Dictionary<string, (SamsungConfig Cfg, Guid DeviceId)> _pending = new();
+    // What each child needs to re-announce itself: the device id and the settings it was configured
+    // with. Kept because capabilities are re-published later, once the TV has been reached.
+    private readonly Dictionary<string, (Guid DeviceId, Dictionary<string, string> Settings)> _registered = new();
 
     private static readonly TimeSpan PairTimeout = TimeSpan.FromSeconds(30);
 
     private sealed record ProbeResult(string Host, SamsungDeviceInfo? Info, string? Token, string? Error);
+
+    /// <summary>Sent by a device actor once it has reached its TV and knows what it is, so the
+    /// bridge can publish the capability set that model actually supports.</summary>
+    public sealed record SamsungCapabilitiesLearned(string NativeId, bool FrameTv);
 
     public SamsungBridgeActor()
     {
@@ -55,7 +62,7 @@ public sealed class SamsungBridgeActor : PluginActorBase
             var deviceId = GetDeviceId(nativeId) ?? Guid.NewGuid();
             var name = string.IsNullOrEmpty(r.Info.Name) ? $"Samsung TV ({r.Host})" : r.Info.Name;
 
-            Discover(deviceId, nativeId, SamsungCapabilities.Build(SamsungAppCatalog.Default),
+            Discover(deviceId, nativeId, SamsungCapabilities.Build(SamsungAppCatalog.Default, r.Info.FrameTv),
                 new Dictionary<string, string>
                 {
                     ["host"] = r.Host,
@@ -66,6 +73,18 @@ public sealed class SamsungBridgeActor : PluginActorBase
                     ["frameTv"] = r.Info.FrameTv ? "true" : "false",
                 });
             Log.Info("Discovered Samsung TV {Name} ({NativeId}) at {Host}", name, nativeId, r.Host);
+        });
+
+        // A child reports what the TV turned out to be, once it has actually reached it. Announcing
+        // at registration time instead would race the host's subscription to the discovery topic
+        // (the publish dead-letters), and would only ever know what the stored settings said — which
+        // on a TV onboarded by an older build is both incomplete and, for frameTv, often absent.
+        Receive<SamsungCapabilitiesLearned>(m =>
+        {
+            if (!_registered.TryGetValue(m.NativeId, out var reg)) return;
+            Discover(reg.DeviceId, m.NativeId,
+                SamsungCapabilities.Build(SamsungAppCatalog.Default, m.FrameTv), reg.Settings);
+            Log.Info("Announced Samsung capabilities for {NativeId} (frame: {Frame})", m.NativeId, m.FrameTv);
         });
 
         Receive<Terminated>(t =>
@@ -87,6 +106,7 @@ public sealed class SamsungBridgeActor : PluginActorBase
 
     protected override void OnDeviceRegistered(Guid deviceId, string nativeId, RegisterDeviceForPolling registration)
     {
+        _registered[nativeId] = (deviceId, registration.Settings ?? new Dictionary<string, string>());
         SpawnOrRestart(nativeId, deviceId, ConfigFromRegistration(registration));
         PublishStatus("running", _children.Count);
     }

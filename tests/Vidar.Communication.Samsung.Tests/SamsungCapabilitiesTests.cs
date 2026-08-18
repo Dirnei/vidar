@@ -59,4 +59,21 @@ public class SamsungCapabilitiesTests
         var launch = SamsungCapabilities.Build(Array.Empty<(string, string)>()).FirstOrDefault(c => c.Key == "app_launch");
         Assert.Null(launch);
     }
+
+    [Fact]
+    public void ArtMode_is_offered_on_a_frame()
+    {
+        var art = SamsungCapabilities.Build(SamsungAppCatalog.Default, frameTv: true)
+            .Single(c => c.Key == "art_mode");
+        Assert.Equal(UnitType.OnOff, art.Unit);
+        Assert.True(art.Commandable);
+    }
+
+    [Fact]
+    public void ArtMode_is_absent_on_a_non_frame()
+    {
+        // Only The Frame has an art mode; every other model would get a toggle that does nothing.
+        var caps = SamsungCapabilities.Build(SamsungAppCatalog.Default, frameTv: false);
+        Assert.DoesNotContain(caps, c => c.Key == "art_mode");
+    }
 }

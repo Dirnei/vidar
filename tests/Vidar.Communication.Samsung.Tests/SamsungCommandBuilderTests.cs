@@ -51,6 +51,26 @@ public class SamsungCommandBuilderTests
         Assert.Equal("111299001912", f.AppId);
     }
 
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public void ArtMode_becomes_a_set_art_mode_frame(bool on, int expected)
+    {
+        // Art mode is set over the art-app channel, not the remote socket, so it is intercepted
+        // before the KEY_* lookup the same way volume/mute are.
+        var f = SamsungCommandBuilder.Build("art_mode", on, Apps)!;
+        Assert.Equal(SamsungFrameKind.SetArtMode, f.Kind);
+        Assert.Equal(expected, f.Number);
+    }
+
+    [Fact]
+    public void ArtMode_accepts_a_numeric_value_like_the_other_boolean_capabilities()
+    {
+        // The UI sends a bool, but state coming back through the twin can arrive boxed as a number.
+        Assert.Equal(1, SamsungCommandBuilder.Build("art_mode", 1, Apps)!.Number);
+        Assert.Equal(0, SamsungCommandBuilder.Build("art_mode", 0, Apps)!.Number);
+    }
+
     [Fact]
     public void Unknown_capability_returns_null() =>
         Assert.Null(SamsungCommandBuilder.Build("nonsense", 0, Apps));

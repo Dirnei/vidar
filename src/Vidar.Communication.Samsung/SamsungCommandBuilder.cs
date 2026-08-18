@@ -2,11 +2,12 @@ using System.Globalization;
 
 namespace Vidar.Communication.Samsung;
 
-public enum SamsungFrameKind { RemoteKey, AppLaunch, WakeOnLan, SetVolume, SetMute }
+public enum SamsungFrameKind { RemoteKey, AppLaunch, WakeOnLan, SetVolume, SetMute, SetArtMode }
 
 /// <summary>A resolved outbound action: a WebSocket text frame (<see cref="Json"/>), a Wake-on-LAN
-/// request, an app launch carrying its <see cref="AppId"/> (sent over REST), or a UPnP volume/mute
-/// set carrying <see cref="Number"/>. The device actor dispatches on <see cref="Kind"/>.</summary>
+/// request, an app launch carrying its <see cref="AppId"/> (sent over REST), a UPnP volume/mute
+/// set carrying <see cref="Number"/>, or an art-mode set (also <see cref="Number"/>, 1/0) bound for
+/// the Frame's art-app channel. The device actor dispatches on <see cref="Kind"/>.</summary>
 public sealed record SamsungFrame(SamsungFrameKind Kind, string Json, string? AppId = null, int Number = 0);
 
 /// <summary>
@@ -44,6 +45,14 @@ public static class SamsungCommandBuilder
         {
             var muted = value is bool m ? m : Convert.ToDouble(value, CultureInfo.InvariantCulture) != 0;
             return new SamsungFrame(SamsungFrameKind.SetMute, "", Number: muted ? 1 : 0);
+        }
+
+        // Art mode belongs to the art-app channel, not the remote socket. Intercepted here for the
+        // same reason as volume/mute: the KEY_* lookup below has no code that could express it.
+        if (capabilityKey == "art_mode")
+        {
+            var on = value is bool a ? a : Convert.ToDouble(value, CultureInfo.InvariantCulture) != 0;
+            return new SamsungFrame(SamsungFrameKind.SetArtMode, "", Number: on ? 1 : 0);
         }
 
         if (capabilityKey == "app_launch")

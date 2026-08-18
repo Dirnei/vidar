@@ -5,11 +5,14 @@ namespace Vidar.Communication.Samsung;
 // The Samsung remote-control socket is a virtual remote: it takes key presses and reports nothing.
 // Readable state therefore comes from elsewhere - power from REST /api/v2/, art mode from the
 // art-app channel, volume/mute from UPnP RenderingControl. Everything else is command-only.
-// The set is fixed (independent of the payload); app_launch is the one dynamic capability, its
-// dropdown Options built from the TV's installed-app list (or the curated fallback).
+// The set is otherwise fixed: app_launch's dropdown Options come from the TV's installed-app list
+// (or the curated fallback), and art_mode exists only on a Frame.
 public static class SamsungCapabilities
 {
-    public static List<CapabilityDescriptor> Build(IReadOnlyList<(string AppId, string Name)> apps)
+    /// <param name="frameTv">Only The Frame has an art mode; on any other model the toggle would
+    /// be dead, so it is left out entirely rather than shipped inert.</param>
+    public static List<CapabilityDescriptor> Build(IReadOnlyList<(string AppId, string Name)> apps,
+        bool frameTv = false)
     {
         var caps = new List<CapabilityDescriptor>
         {
@@ -38,6 +41,14 @@ public static class SamsungCapabilities
             Cmd("key_guide", "Guide"),
             Cmd("source", "Source"),
         };
+
+        // Art mode reads as powered-off (SamsungArtMode.ResolvePower), so this is not a duplicate
+        // of power: it is the difference between a dark panel and one showing a picture.
+        if (frameTv)
+            caps.Add(new CapabilityDescriptor
+            {
+                Key = "art_mode", Label = "Art Mode", Unit = UnitType.OnOff, Commandable = true,
+            });
 
         if (apps.Count > 0)
         {
