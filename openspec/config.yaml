@@ -1,0 +1,34 @@
+schema: spec-driven
+
+context: |
+  Vidar: a composable smart home automation platform (see vision.md).
+  Tech stack: C#/.NET, Akka.NET actors, MQTT via EMQX, docker-compose deployment,
+  React/TypeScript frontend (frontend/).
+  Architecture: one worker service per device integration (src/Vidar.Communication.*),
+  communicating over MQTT; cloud-only devices get a *2mqtt sidecar, local devices
+  connect natively. New integrations follow a fixed onboarding convention
+  (worker + PluginActorBase + Discover -> DiscoveryManager -> accept -> child actor
+  + frontend onboarding wizard).
+  Conventions: conventional commits, linear git history, tests in tests/ mirroring src/.
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always include a "Non-goals" section
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing
