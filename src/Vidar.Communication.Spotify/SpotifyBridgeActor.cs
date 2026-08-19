@@ -40,10 +40,15 @@ public sealed class SpotifyBridgeActor : PluginActorBase
     private Dictionary<string, int> _volumes = new();
     // The device id Spotify reports as active in the last fetch — drives play-vs-transfer command shaping.
     private string? _activeDeviceId;
+    // Edge-triggered health tracking: the concrete reason last reported unhealthy (auth or Spotify
+    // API failure), or null while healthy. Distinct new reasons re-announce; a repeat of the same
+    // reason is skipped (the base heartbeat already re-announces the current status on its own).
+    private string? _unhealthyReason;
 
     private sealed record TokensReady();
     private sealed record AwaitingAuth();
     private sealed record ExchangeFailed(string Error);
+    private sealed record FetchFailed(string Error);
     private sealed class RefreshNow { public static readonly RefreshNow Instance = new(); }
     private sealed record VolumesLoaded(Dictionary<string, int> Volumes);
     private sealed record DevicesFetched(SpotifyPlayback Playback, IReadOnlyList<SpotifyDevice> Devices);
@@ -62,6 +67,7 @@ public sealed class SpotifyBridgeActor : PluginActorBase
         Receive<RefreshNow>(msg => { _ = FetchAllAsync(); });
         Receive<VolumesLoaded>(m => _volumes = m.Volumes);
         Receive<DevicesFetched>(OnDevicesFetched);
+        Receive<FetchFailed>(m => ReportFailure(m.Error));
         // "Rescan devices" button (host → plugin): one-shot fetch so newly-available Connect devices
         // surface into discovery. No background polling.
         Receive<RescanDevices>(_ => { if (IsEnabled) Self.Tell(RefreshNow.Instance); });
@@ -73,13 +79,37 @@ public sealed class SpotifyBridgeActor : PluginActorBase
         Receive<WebhookRegistryStarted>(_ => RegisterOAuthListener());
         // OAuth is ready: announce running and kick off a single fetch (discovery happens from the
         // fetch, per speaker). No periodic timer — Spotify's API is pull-only.
-        Receive<TokensReady>(_ => { PublishStatus("running", ConfiguredDeviceCount); Self.Tell(RefreshNow.Instance); });
+        Receive<TokensReady>(_ =>
+        {
+            _unhealthyReason = null; // a successful (re)auth clears any prior failure edge
+            PublishStatus("running", ConfiguredDeviceCount);
+            Self.Tell(RefreshNow.Instance);
+        });
         Receive<AwaitingAuth>(_ => PublishStatus("awaiting_auth", 0));
         Receive<ExchangeFailed>(m =>
         {
             Log.Error("Spotify token exchange failed: {Error}", m.Error);
-            PublishStatus("error", 0, m.Error);
+            ReportFailure(m.Error);
         });
+    }
+
+    // Edge-triggered unhealthy report: skips re-announcing the same reason back-to-back (the base
+    // heartbeat already keeps republishing the current status on its own), but always surfaces a
+    // newly-different failure reason.
+    private void ReportFailure(string reason)
+    {
+        if (_unhealthyReason == reason) return;
+        _unhealthyReason = reason;
+        ReportPluginUnhealthy(reason);
+    }
+
+    // Edge-triggered healthy report: only fires (and only re-publishes) when a failure was
+    // previously reported, matching ReportFailure's edge on the way in.
+    private void ReportRecovered()
+    {
+        if (_unhealthyReason is null) return;
+        _unhealthyReason = null;
+        ReportPluginHealthy();
     }
 
     protected override void PreStart()
@@ -106,13 +136,23 @@ public sealed class SpotifyBridgeActor : PluginActorBase
         if (enabled) StartOAuth(settings);
         // Announce presence even when disabled so the application appears in the UI before it is
         // configured (the host lists an application only once it publishes a status heartbeat).
-        else PublishStatus("stopped", 0);
+        else StopAndReportDisabled();
     }
 
     protected override void OnConfigChanged(bool enabled, Dictionary<string, string> settings)
     {
         if (enabled) StartOAuth(settings);
-        else PublishStatus("stopped", 0);
+        else StopAndReportDisabled();
+    }
+
+    // No background polling exists to disarm (Spotify's fetches are one-shot and on-demand — see
+    // FetchAllAsync), but this clears the edge-triggered failure memory so a later re-enable that
+    // hits the same failure reason is reported fresh rather than deduped against stale state.
+    private void StopAndReportDisabled()
+    {
+        _unhealthyReason = null;
+        StopExpectingData();
+        PublishStatus("stopped", 0);
     }
 
     protected override void OnDeviceRegistered(Guid deviceId, string nativeId, RegisterDeviceForPolling registration)
@@ -206,9 +246,15 @@ public sealed class SpotifyBridgeActor : PluginActorBase
         if (spec is null) { Log.Warning("Unrecognized Spotify command {Key}={Value}", cmd.CapabilityKey, cmd.Value); return; }
 
         var token = await _oauth.GetAccessTokenAsync(CancellationToken.None);
-        if (token is null) { Log.Warning("Spotify command dropped — no access token"); return; }
+        if (token is null)
+        {
+            Log.Warning("Spotify command dropped — no access token");
+            self.Tell(new FetchFailed("Spotify token refresh failed — no access token"));
+            return;
+        }
 
-        await SendAsync(spec, token, cmd.CapabilityKey);
+        var error = await SendAsync(spec, token, cmd.CapabilityKey);
+        if (error is not null) self.Tell(new FetchFailed(error));
 
         // Persist the user's chosen volume only after the API write so a persist hiccup (e.g. an
         // overlapping save from a slider drag throwing IOException) can never swallow the actual
@@ -233,7 +279,11 @@ public sealed class SpotifyBridgeActor : PluginActorBase
         {
             if (_oauth is null || _http is null) return;
             var token = await _oauth.GetAccessTokenAsync(CancellationToken.None);
-            if (token is null) return;
+            if (token is null)
+            {
+                self.Tell(new FetchFailed("Spotify token refresh failed — no access token"));
+                return;
+            }
 
             var playerJson = await GetAsync("/me/player", token) ?? "";
             var devicesJson = await GetAsync("/me/player/devices", token) ?? "";
@@ -241,13 +291,18 @@ public sealed class SpotifyBridgeActor : PluginActorBase
             var devices = SpotifyDeviceListMapper.Parse(devicesJson);
             self.Tell(new DevicesFetched(playback, devices)); // back on the actor thread for state mutation
         }
-        catch (Exception ex) { Log.Warning(ex, "Spotify fetch failed"); }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Spotify fetch failed");
+            self.Tell(new FetchFailed(ex.Message));
+        }
     }
 
     // Runs on the actor thread (via the DevicesFetched self-message) — safe to touch state,
     // Discover, and ReportState here.
     private void OnDevicesFetched(DevicesFetched m)
     {
+        ReportRecovered(); // a parsed fetch is a successful round-trip — clear any prior failure
         _activeDeviceId = m.Playback.ActiveDeviceId;
 
         // 1) Discover any speaker we don't yet track. Id/name reconciliation is a v1 no-op:
@@ -313,23 +368,25 @@ public sealed class SpotifyBridgeActor : PluginActorBase
 
     // --- HTTP -----------------------------------------------------------------------------------
 
-    // Returns the response body ("" for 204), or null when the call could not be made/authorized.
+    // Returns the response body ("" for 204), or null for a rate-limited (429) request — Spotify's
+    // API being throttled is expected, non-error behavior, not a connectivity failure. Any other
+    // non-success status or transport exception is thrown so the caller (FetchAllAsync) can report
+    // it as a real API failure instead of silently treating it as empty state.
     private async Task<string?> GetAsync(string path, string token)
     {
-        try
-        {
-            using var req = new HttpRequestMessage(HttpMethod.Get, ApiBase + path);
-            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-            using var resp = await _http!.SendAsync(req, CancellationToken.None);
-            if (resp.StatusCode == HttpStatusCode.NoContent) return "";
-            if (resp.StatusCode == (HttpStatusCode)429) { Log.Debug("Spotify rate-limited on {Path}", path); return null; }
-            if (!resp.IsSuccessStatusCode) { Log.Warning("Spotify GET {Path} → {Code}", path, (int)resp.StatusCode); return null; }
-            return await resp.Content.ReadAsStringAsync();
-        }
-        catch (Exception ex) { Log.Warning(ex, "Spotify GET {Path} failed", path); return null; }
+        using var req = new HttpRequestMessage(HttpMethod.Get, ApiBase + path);
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using var resp = await _http!.SendAsync(req, CancellationToken.None);
+        if (resp.StatusCode == HttpStatusCode.NoContent) return "";
+        if (resp.StatusCode == (HttpStatusCode)429) { Log.Debug("Spotify rate-limited on {Path}", path); return null; }
+        if (!resp.IsSuccessStatusCode)
+            throw new HttpRequestException($"Spotify GET {path} -> {(int)resp.StatusCode}");
+        return await resp.Content.ReadAsStringAsync();
     }
 
-    private async Task SendAsync(SpotifyRequest spec, string token, string capabilityKey)
+    // Returns null on success (including 403 — Spotify Premium is required, an account limitation
+    // rather than a connectivity failure), or a concrete error message on a real API/transport failure.
+    private async Task<string?> SendAsync(SpotifyRequest spec, string token, string capabilityKey)
     {
         var url = ApiBase + spec.Path;
         var query = string.Join("&", spec.Query.Where(kv => kv.Value is not null)
@@ -345,11 +402,23 @@ public sealed class SpotifyBridgeActor : PluginActorBase
         {
             using var resp = await _http!.SendAsync(req, CancellationToken.None);
             if (resp.StatusCode == HttpStatusCode.Forbidden)
+            {
                 Log.Warning("Spotify command {Key} forbidden (403) — Spotify Premium is required", capabilityKey);
-            else if (!resp.IsSuccessStatusCode)
-                Log.Warning("Spotify command {Key} → {Code}", capabilityKey, (int)resp.StatusCode);
+                return null;
+            }
+            if (!resp.IsSuccessStatusCode)
+            {
+                var error = $"Spotify command {capabilityKey} -> {(int)resp.StatusCode}";
+                Log.Warning(error);
+                return error;
+            }
+            return null;
         }
-        catch (Exception ex) { Log.Warning(ex, "Spotify command {Key} failed", capabilityKey); }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Spotify command {Key} failed", capabilityKey);
+            return ex.Message;
+        }
     }
 
     private static int ToVolume(object v) => Math.Clamp(v switch

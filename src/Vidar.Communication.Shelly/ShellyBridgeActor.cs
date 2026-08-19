@@ -12,6 +12,10 @@ public sealed class ShellyBridgeActor : PluginActorBase
     private readonly ShellyHttpClient _httpClient;
     private readonly Dictionary<string, ShellyDevice> _devices = new();
 
+    // Edge-triggered per-device health: NativeIds currently in a reported-unhealthy episode, so
+    // recovery reports ReportDeviceHealthy exactly once instead of on every successful poll/command.
+    private readonly HashSet<string> _unhealthyDevices = new();
+
     private sealed class PollTick { public static readonly PollTick Instance = new(); }
 
     protected override string PluginId => "shelly";
@@ -30,6 +34,7 @@ public sealed class ShellyBridgeActor : PluginActorBase
         });
 
         Receive<PollTick>(_ => PollAllDevices());
+        Receive<PollSucceeded>(HandlePollSucceeded);
         Receive<PollFailed>(HandlePollFailed);
 
         ReceiveAsync<DiscoverShellyDevice>(async msg =>
@@ -120,6 +125,7 @@ public sealed class ShellyBridgeActor : PluginActorBase
                 return;
             }
 
+            bool requestSent = false;
             try
             {
                 Log.Info("Command value type: {Type}, value: {Value}", cmd.Value?.GetType().FullName ?? "null", cmd.Value);
@@ -130,48 +136,78 @@ public sealed class ShellyBridgeActor : PluginActorBase
                 if (device.Generation == 1)
                 {
                     if (cmd.CapabilityKey == "switch" && boolValue.HasValue)
+                    {
+                        requestSent = true;
                         await _httpClient.Gen1SetSwitchAsync(device.Host, 0, boolValue.Value);
+                    }
                     else if (cmd.CapabilityKey == "light")
                     {
                         if (boolValue.HasValue)
+                        {
+                            requestSent = true;
                             await _httpClient.Gen1SetLightAsync(device.Host, 0, on: boolValue.Value, brightness: null);
+                        }
                         else if (numericValue.HasValue)
+                        {
+                            requestSent = true;
                             await _httpClient.Gen1SetLightAsync(device.Host, 0, on: true, brightness: numericValue.Value);
+                        }
                     }
                     else if (cmd.CapabilityKey == "cover")
                     {
                         if (numericValue.HasValue)
                         {
+                            requestSent = true;
                             var result = await _httpClient.Gen1SetCoverPositionAsync(device.Host, numericValue.Value);
                             Log.Info("Gen1 cover response from {Host}: {Response}", device.Host, result);
                         }
                         else if (cmd.Value is string dir)
                         {
-                            if (dir == "open") await _httpClient.Gen1OpenCoverAsync(device.Host);
-                            else if (dir == "close") await _httpClient.Gen1CloseCoverAsync(device.Host);
+                            if (dir == "open") { requestSent = true; await _httpClient.Gen1OpenCoverAsync(device.Host); }
+                            else if (dir == "close") { requestSent = true; await _httpClient.Gen1CloseCoverAsync(device.Host); }
                         }
                     }
                 }
                 else
                 {
                     if (cmd.CapabilityKey == "switch" && boolValue.HasValue)
+                    {
+                        requestSent = true;
                         await _httpClient.SetSwitchAsync(device.Host, 0, boolValue.Value);
+                    }
                     else if (cmd.CapabilityKey == "light")
                     {
                         if (boolValue.HasValue)
+                        {
+                            requestSent = true;
                             await _httpClient.SetLightAsync(device.Host, 0, on: boolValue.Value, brightness: null);
+                        }
                         else if (numericValue.HasValue)
+                        {
+                            requestSent = true;
                             await _httpClient.SetLightAsync(device.Host, 0, on: true, brightness: numericValue.Value);
+                        }
                     }
                     else if (cmd.CapabilityKey == "cover" && numericValue.HasValue)
+                    {
+                        requestSent = true;
                         await _httpClient.SetCoverPositionAsync(device.Host, device.Channel, numericValue.Value);
+                    }
                 }
 
                 Log.Info("Executed {CapabilityKey} command on {NativeId} (Gen{Gen})", cmd.CapabilityKey, device.NativeId, device.Generation);
+
+                // Only a request that actually reached the device is evidence of reachability -
+                // an unmatched capability/value combo above is a no-op and proves nothing.
+                if (requestSent && device.VidarDeviceId.HasValue)
+                    MarkDeviceHealthy(device.NativeId, device.VidarDeviceId.Value);
             }
             catch (Exception ex)
             {
                 Log.Warning(ex, "Failed to execute command on Shelly device {Host}", device.Host);
+                if (requestSent && device.VidarDeviceId.HasValue)
+                    MarkDeviceUnhealthy(device.NativeId, device.VidarDeviceId.Value,
+                        $"unreachable at {device.Host}: {ex.Message}");
             }
         });
     }
@@ -227,24 +263,24 @@ public sealed class ShellyBridgeActor : PluginActorBase
         PublishStatus("running", _devices.Count);
     }
 
-    private async Task PollDeviceAsync(ShellyDevice device)
+    // Runs off the actor thread (PipeTo): it only performs the HTTP round-trip and COLLECTS the
+    // resulting capability values. Everything that mutates actor state - reporting the values,
+    // feeding the watchdog, clearing the unhealthy episode - happens in HandlePollSucceeded on the
+    // actor thread, so concurrent polls can't race each other or the poll-failure handler.
+    private async Task<PollSucceeded> PollDeviceAsync(ShellyDevice device)
     {
-        var deviceId = device.VidarDeviceId!.Value;
+        var updates = device.Generation == 1
+            ? await PollGen1DeviceAsync(device)
+            : await PollGen2DeviceAsync(device);
 
-        if (device.Generation == 1)
-        {
-            await PollGen1DeviceAsync(device, deviceId);
-        }
-        else
-        {
-            await PollGen2DeviceAsync(device, deviceId);
-        }
+        return new PollSucceeded(device.NativeId, device.VidarDeviceId!.Value, updates);
     }
 
-    private async Task PollGen2DeviceAsync(ShellyDevice device, Guid deviceId)
+    private async Task<List<ShellyCapabilityValue>> PollGen2DeviceAsync(ShellyDevice device)
     {
+        var updates = new List<ShellyCapabilityValue>();
         var doc = await _httpClient.GetStatusAsync(device.Host);
-        if (doc == null) return;
+        if (doc == null) return updates;
 
         var root = doc.RootElement;
         var keys = device.Capabilities.Select(c => c.Key).ToHashSet();
@@ -252,34 +288,37 @@ public sealed class ShellyBridgeActor : PluginActorBase
         if (keys.Contains("switch") || keys.Contains("power") || keys.Contains("energy"))
         {
             if (root.TryGetProperty("switch:0", out var sw))
-                SendUpdates(deviceId, ShellyStateMapper.MapSwitchStatus(sw));
+                updates.AddRange(ShellyStateMapper.MapSwitchStatus(sw));
             else if (root.TryGetProperty("pm1:0", out var pm))
-                SendUpdates(deviceId, ShellyStateMapper.MapSwitchStatus(pm));
+                updates.AddRange(ShellyStateMapper.MapSwitchStatus(pm));
         }
 
         if (keys.Contains("light"))
         {
             if (root.TryGetProperty("light:0", out var light))
-                SendUpdates(deviceId, ShellyStateMapper.MapLightStatus(light));
+                updates.AddRange(ShellyStateMapper.MapLightStatus(light));
         }
 
         if (keys.Contains("cover"))
         {
             if (root.TryGetProperty($"cover:{device.Channel}", out var cover))
-                SendUpdates(deviceId, ShellyStateMapper.MapCoverStatus(cover));
+                updates.AddRange(ShellyStateMapper.MapCoverStatus(cover));
         }
 
         if (keys.Contains("temperature"))
         {
             if (root.TryGetProperty("temperature:0", out var temp))
-                SendUpdates(deviceId, ShellyStateMapper.MapTemperatureStatus(temp));
+                updates.AddRange(ShellyStateMapper.MapTemperatureStatus(temp));
         }
+
+        return updates;
     }
 
-    private async Task PollGen1DeviceAsync(ShellyDevice device, Guid deviceId)
+    private async Task<List<ShellyCapabilityValue>> PollGen1DeviceAsync(ShellyDevice device)
     {
+        var updates = new List<ShellyCapabilityValue>();
         var doc = await _httpClient.GetGen1StatusAsync(device.Host);
-        if (doc == null) return;
+        if (doc == null) return updates;
 
         var root = doc.RootElement;
         var keys = device.Capabilities.Select(c => c.Key).ToHashSet();
@@ -291,7 +330,7 @@ public sealed class ShellyBridgeActor : PluginActorBase
                 rollers.ValueKind == JsonValueKind.Array &&
                 rollers.GetArrayLength() > 0)
             {
-                SendUpdates(deviceId, ShellyStateMapper.MapGen1RollerStatus(rollers[0]));
+                updates.AddRange(ShellyStateMapper.MapGen1RollerStatus(rollers[0]));
             }
         }
 
@@ -301,7 +340,7 @@ public sealed class ShellyBridgeActor : PluginActorBase
                 lights.ValueKind == JsonValueKind.Array &&
                 lights.GetArrayLength() > 0)
             {
-                SendUpdates(deviceId, ShellyStateMapper.MapGen1LightStatus(lights[0]));
+                updates.AddRange(ShellyStateMapper.MapGen1LightStatus(lights[0]));
             }
 
             if (keys.Contains("power") &&
@@ -311,15 +350,25 @@ public sealed class ShellyBridgeActor : PluginActorBase
                 meters[0].TryGetProperty("power", out var meterPower) &&
                 meterPower.ValueKind == JsonValueKind.Number)
             {
-                ReportState(deviceId, "power", meterPower.GetDouble());
+                updates.Add(new ShellyCapabilityValue("power", meterPower.GetDouble()));
             }
         }
 
         if (keys.Contains("temperature") && !temperatureSent)
         {
-            SendUpdates(deviceId, ShellyStateMapper.MapGen1Temperature(root));
+            updates.AddRange(ShellyStateMapper.MapGen1Temperature(root));
             temperatureSent = true;
         }
+
+        return updates;
+    }
+
+    private void HandlePollSucceeded(PollSucceeded msg)
+    {
+        SendUpdates(msg.DeviceId, msg.Updates);
+        // Getting here means the HTTP round-trip succeeded (a failure throws and is routed to
+        // HandlePollFailed via PipeTo) - clears a previously-reported unhealthy episode.
+        MarkDeviceHealthy(msg.NativeId, msg.DeviceId);
     }
 
     private void SendUpdates(Guid deviceId, List<ShellyCapabilityValue> updates)
@@ -333,8 +382,23 @@ public sealed class ShellyBridgeActor : PluginActorBase
         Log.Warning(msg.Exception, "Failed to poll Shelly device {NativeId}", msg.NativeId);
         if (_devices.TryGetValue(msg.NativeId, out var device) && device.VidarDeviceId.HasValue)
         {
-            ReportOffline(device.VidarDeviceId.Value);
+            MarkDeviceUnhealthy(device.NativeId, device.VidarDeviceId.Value,
+                $"unreachable at {device.Host}: {msg.Exception.Message}");
         }
+    }
+
+    // Edge-triggered: report only on the healthy<->unhealthy transition so the base's status
+    // heartbeat (not per poll/command) is what re-announces an ongoing failure.
+    private void MarkDeviceUnhealthy(string nativeId, Guid deviceId, string reason)
+    {
+        if (!_unhealthyDevices.Add(nativeId)) return;
+        ReportDeviceUnhealthy(deviceId, reason);
+    }
+
+    private void MarkDeviceHealthy(string nativeId, Guid deviceId)
+    {
+        if (!_unhealthyDevices.Remove(nativeId)) return;
+        ReportDeviceHealthy(deviceId);
     }
 
     private static int? CoerceToInt(object value) => value switch
@@ -357,6 +421,8 @@ public sealed class ShellyBridgeActor : PluginActorBase
         string s when bool.TryParse(s, out var parsed) => parsed,
         _ => null
     };
+
+    private sealed record PollSucceeded(string NativeId, Guid DeviceId, List<ShellyCapabilityValue> Updates);
 
     private sealed record PollFailed(string NativeId, Exception Exception);
 }

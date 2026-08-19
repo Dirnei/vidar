@@ -31,7 +31,10 @@ public sealed class RoborockDeviceActor : ReceiveActor, IWithTimers
     private IMqttClient? _mqttClient;
     private Channel<string>? _inboundChannel;
     private Channel<DeviceCommand>? _outboundChannel;
-    private RoborockTransport _transport = RoborockTransport.Offline;
+    // Null = no transport observed yet, so the FIRST observation always fires - otherwise a broker
+    // that is already down at startup short-circuits on the edge guard and the vacuum reads online
+    // with stale state forever. Same nullable pattern as Dyson/Dreo.
+    private RoborockTransport? _transport;
 
     private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(15);
 
@@ -58,7 +61,12 @@ public sealed class RoborockDeviceActor : ReceiveActor, IWithTimers
 
         ReceiveAsync<ConnectToBroker>(_ => ConnectAsync());
         Receive<ScheduleReconnect>(_ =>
-            Timers.StartSingleTimer("reconnect", ConnectToBroker.Instance, ReconnectDelay));
+        {
+            // The broker connection we were relying on just dropped (MQTTnet's DisconnectedAsync
+            // fired) — device-health contract: no live topic means no live data for this device.
+            SetTransport(RoborockTransport.Offline);
+            Timers.StartSingleTimer("reconnect", ConnectToBroker.Instance, ReconnectDelay);
+        });
         Receive<DeviceCommand>(cmd => _outboundChannel?.Writer.TryWrite(cmd));
     }
 
@@ -107,7 +115,7 @@ public sealed class RoborockDeviceActor : ReceiveActor, IWithTimers
             if (result.ResultCode != MqttClientConnectResultCode.Success)
             {
                 _log.Warning("Roborock broker connect for {Duid}: {Code}", _cred.Duid, result.ResultCode);
-                SetTransport(RoborockTransport.Offline);
+                SetTransport(RoborockTransport.Offline, $"MQTT broker disconnected: connect failed ({result.ResultCode})");
                 Timers.StartSingleTimer("reconnect", ConnectToBroker.Instance, ReconnectDelay);
                 return;
             }
@@ -122,7 +130,7 @@ public sealed class RoborockDeviceActor : ReceiveActor, IWithTimers
         catch (Exception ex)
         {
             _log.Error(ex, "Failed to connect Roborock {Duid} to broker", _cred.Duid);
-            SetTransport(RoborockTransport.Offline);
+            SetTransport(RoborockTransport.Offline, $"MQTT broker disconnected: {ex.Message}");
             Timers.StartSingleTimer("reconnect", ConnectToBroker.Instance, ReconnectDelay);
         }
     }
@@ -175,7 +183,10 @@ public sealed class RoborockDeviceActor : ReceiveActor, IWithTimers
 
     private sealed record TransportFromPayload(string Payload);
 
-    private void SetTransport(RoborockTransport transport)
+    // Recovery is asymmetric by design: ConnectAsync's success path does NOT set Local — the
+    // sidecar's retained payload carries a "_transport" hint that arrives right after the
+    // subscribe and drives the healthy edge (see AroundReceive below).
+    private void SetTransport(RoborockTransport transport, string offlineReason = "MQTT broker disconnected")
     {
         if (_transport == transport) return;
         _transport = transport;
@@ -188,6 +199,13 @@ public sealed class RoborockDeviceActor : ReceiveActor, IWithTimers
         _log.Info("Device {Duid} transport changed to {Status}", _cred.Duid, status);
         _mediator.Tell(new Publish("application-status",
             new ApplicationStatusUpdate($"roborock/{_cred.Duid}", status, 1)));
+
+        // Device-health contract (Task 4.3): Offline covers both our own broker connection
+        // dropping and the sidecar itself reporting "_transport":"offline" (it lost the vacuum).
+        if (transport == RoborockTransport.Offline)
+            _shardProxy.Tell(new DeviceUnhealthy(_deviceId, offlineReason));
+        else
+            _shardProxy.Tell(new DeviceHealthy(_deviceId));
     }
 
     // Handle the transport hint extracted from each inbound payload.
@@ -204,7 +222,7 @@ public sealed class RoborockDeviceActor : ReceiveActor, IWithTimers
                         "local" => RoborockTransport.Local,
                         "cloud" => RoborockTransport.Cloud,
                         _ => RoborockTransport.Offline,
-                    });
+                    }, "sidecar offline");
             }
             catch { /* ignore malformed */ }
             return true;

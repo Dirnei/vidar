@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { ExpertModeProvider } from './components/ExpertMode';
+import { HealthProvider } from './health/HealthContext';
 import { Layout } from './components/Layout';
 
 // Route-level code splitting: only the shell + the landing page are in the initial
@@ -26,6 +27,7 @@ function PageFallback() {
 export default function App() {
   return (
     <ExpertModeProvider>
+      <HealthProvider>
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<Layout />}>
@@ -40,6 +42,7 @@ export default function App() {
           </Route>
         </Routes>
       </BrowserRouter>
+      </HealthProvider>
     </ExpertModeProvider>
   );
 }

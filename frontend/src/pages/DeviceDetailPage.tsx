@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import type { Device, Room, StateHistoryEntry, CommandHistoryEntry, CapabilityDescriptor, UnitType } from '../types';
 import { getDevice, getRooms, sendCommand, updateDeviceSettings, deleteDevice, getDeviceStateHistory, getDeviceCommandHistory } from '../api/client';
-import { subscribeDeviceState } from '../api/sse';
+import { subscribeDeviceHealth, subscribeDeviceState, subscribePluginHealth } from '../api/sse';
+import { relativeTimeAgo } from '../utils/relativeTime';
 import { useCoalescedReload } from '../utils/coalesce';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { ProgressBar } from '../components/ProgressBar';
@@ -59,10 +60,17 @@ export function DeviceDetailPage() {
 
   useEffect(() => {
     loadDevice();
-    const unsub = subscribeDeviceState((evt) => {
-      if (evt.deviceId === id) scheduleReload();
-    });
-    return unsub;
+    const unsubs = [
+      subscribeDeviceState((evt) => {
+        if (evt.deviceId === id) scheduleReload();
+      }),
+      subscribeDeviceHealth((evt) => {
+        if (evt.deviceId === id) scheduleReload();
+      }),
+      // Plugin transitions change this device's effective health; refetch gives the joined view.
+      subscribePluginHealth(() => scheduleReload()),
+    ];
+    return () => unsubs.forEach((u) => u());
   }, [loadDevice, id, scheduleReload]);
 
   useEffect(() => {
@@ -164,7 +172,9 @@ export function DeviceDetailPage() {
   }
 
   const state = device.state ?? {};
-  const isOffline = device.online === false;
+  // Effective health (joined with the owning integration server-side); legacy fallback.
+  const isOffline = (device.health ?? (device.online === false ? 'unreachable' : 'online')) === 'unreachable';
+  const lastUpdatedAgo = relativeTimeAgo(device.lastUpdated);
   return (
     <div className="main-inner">
     <div className="page-content">
@@ -314,17 +324,34 @@ export function DeviceDetailPage() {
           background: 'color-mix(in srgb, var(--accent-red) 12%, transparent)',
           border: '1px solid color-mix(in srgb, var(--accent-red) 35%, transparent)',
           borderRadius: 'var(--radius-sm)', padding: '10px 14px', marginBottom: 28,
-          fontSize: 13, color: 'var(--accent-red)', fontWeight: 500,
+          display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap',
         }}>
-          Device is offline — check network connection
+          <span style={{
+            fontSize: 10, fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase',
+            color: 'var(--accent-red)', background: 'var(--accent-red-dim)',
+            padding: '2px 8px', borderRadius: 'var(--radius-sm)', alignSelf: 'center',
+          }}>
+            Unreachable
+          </span>
+          <span style={{ fontSize: 13, color: 'var(--accent-red)', fontWeight: 500 }}>
+            {device.healthReason ?? 'Device is not responding'}
+          </span>
+          {lastUpdatedAgo && (
+            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              last updated {lastUpdatedAgo} — values below are stale
+            </span>
+          )}
         </div>
       )}
 
-      {/* Capability cards */}
+      {/* Capability cards — dimmed while unreachable so stale values never look live */}
       {device.capabilities.length > 0 && (
         <div style={{
           display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(220px, 100%), 1fr))',
           gap: 14, marginBottom: 28,
+          opacity: isOffline ? 0.5 : 1,
+          filter: isOffline ? 'saturate(0.55)' : 'none',
+          transition: 'opacity 0.3s, filter 0.3s',
         }}>
           {device.communicationType === 'spotify' ? (
             <div style={{ gridColumn: '1 / -1' }}>

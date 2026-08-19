@@ -7,6 +7,7 @@ import { ProgressBar } from './ProgressBar';
 import { StatusDot } from './StatusDot';
 import { SliderControl } from './SliderControl';
 import { CapabilityIcon, primaryCapabilityIcon } from './CapabilityIcon';
+import { relativeTimeAgo } from '../utils/relativeTime';
 
 interface Props {
   device: Device;
@@ -172,7 +173,9 @@ export const DeviceRow = React.memo(function DeviceRow({ device, showRoom = fals
     return items;
   }
 
-  const isOffline = device.online === false;
+  // Effective health (joined with the owning integration server-side); legacy fallback.
+  const isOffline = (device.health ?? (device.online === false ? 'unreachable' : 'online')) === 'unreachable';
+  const lastUpdatedAgo = isOffline ? relativeTimeAgo(device.lastUpdated) : null;
 
   const primaryCap = primaryCapabilityIcon(device.capabilities);
 
@@ -187,11 +190,24 @@ export const DeviceRow = React.memo(function DeviceRow({ device, showRoom = fals
             {device.name}
           </Link>
           {isOffline && (
-            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--accent-red)', letterSpacing: '0.04em' }}>
-              Offline
+            <span
+              title={device.healthReason ?? undefined}
+              style={{
+                fontSize: 10, fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase',
+                color: 'var(--accent-red)', background: 'var(--accent-red-dim)',
+                padding: '1px 7px', borderRadius: 'var(--radius-sm)',
+              }}
+            >
+              Unreachable
             </span>
           )}
         </div>
+        {isOffline && (lastUpdatedAgo || device.healthReason) && (
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+            {[lastUpdatedAgo ? `last updated ${lastUpdatedAgo}` : null, device.healthReason]
+              .filter(Boolean).join(' · ')}
+          </div>
+        )}
         {roomName && (
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{roomName}</div>
         )}

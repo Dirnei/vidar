@@ -1,18 +1,28 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type { Device, Room, ActiveFilters, FilterSection } from '../types';
 import { getDevices, getRooms } from '../api/client';
-import { subscribeDeviceState } from '../api/sse';
+import { subscribeDeviceHealth, subscribeDeviceState, subscribePluginHealth } from '../api/sse';
 import { useCoalescedReload } from '../utils/coalesce';
 import { DeviceRow } from '../components/DeviceRow';
 import { FilterPanel, MobileFilterDrawer } from '../components/FilterPanel';
 
+// Effective health for filtering/labeling; falls back to the legacy online flag.
+function healthLabel(d: Device): 'Online' | 'Unreachable' {
+  const health = d.health ?? (d.online === false ? 'unreachable' : 'online');
+  return health === 'unreachable' ? 'Unreachable' : 'Online';
+}
+
 export function DevicesPage() {
+  const [searchParams] = useSearchParams();
   const [devices, setDevices] = useState<Device[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filters, setFilters] = useState<ActiveFilters>({
-    room: new Set(), capability: new Set(), protocol: new Set(), status: new Set(),
-  });
+  const [filters, setFilters] = useState<ActiveFilters>(() => ({
+    room: new Set(), capability: new Set(), protocol: new Set(),
+    // The global unreachable indicator links here with ?status=Unreachable.
+    status: new Set(searchParams.get('status') ? [searchParams.get('status')!] : []),
+  }));
   const [search, setSearch] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -27,9 +37,20 @@ export function DevicesPage() {
 
   useEffect(() => {
     loadData();
-    const unsub = subscribeDeviceState(() => scheduleReload());
-    return unsub;
+    const unsubs = [
+      subscribeDeviceState(() => scheduleReload()),
+      subscribeDeviceHealth(() => scheduleReload()),
+      subscribePluginHealth(() => scheduleReload()),
+    ];
+    return () => unsubs.forEach((u) => u());
   }, [loadData, scheduleReload]);
+
+  // Clicking the global unreachable chip while already on this page updates the URL only;
+  // mirror the status param into the filter state.
+  useEffect(() => {
+    const status = searchParams.get('status');
+    if (status) setFilters((f) => ({ ...f, status: new Set([status]) }));
+  }, [searchParams]);
 
   // Build a room lookup map
   const roomMap = useMemo(() => {
@@ -67,7 +88,7 @@ export function DevicesPage() {
       if (filters.capability.size > 0 && !d.capabilities.some(c => filters.capability.has(c.key))) return false;
       if (filters.protocol.size > 0 && !filters.protocol.has(d.communicationType)) return false;
       if (filters.status.size > 0) {
-        const status = d.online === false ? 'Offline' : 'Online';
+        const status = healthLabel(d);
         if (!filters.status.has(status)) return false;
       }
       return true;
@@ -81,7 +102,7 @@ export function DevicesPage() {
       if (filters.capability.size > 0 && !d.capabilities.some(c => filters.capability.has(c.key))) return false;
       if (filters.protocol.size > 0 && !filters.protocol.has(d.communicationType)) return false;
       if (filters.status.size > 0) {
-        const s = d.online === false ? 'Offline' : 'Online';
+        const s = healthLabel(d);
         if (!filters.status.has(s)) return false;
       }
       return true;
@@ -92,7 +113,7 @@ export function DevicesPage() {
       if (filters.room.size > 0 && !filters.room.has(d.roomName)) return false;
       if (filters.protocol.size > 0 && !filters.protocol.has(d.communicationType)) return false;
       if (filters.status.size > 0) {
-        const s = d.online === false ? 'Offline' : 'Online';
+        const s = healthLabel(d);
         if (!filters.status.has(s)) return false;
       }
       return true;
@@ -103,7 +124,7 @@ export function DevicesPage() {
       if (filters.room.size > 0 && !filters.room.has(d.roomName)) return false;
       if (filters.capability.size > 0 && !d.capabilities.some(c => filters.capability.has(c.key))) return false;
       if (filters.status.size > 0) {
-        const s = d.online === false ? 'Offline' : 'Online';
+        const s = healthLabel(d);
         if (!filters.status.has(s)) return false;
       }
       return true;
@@ -140,7 +161,7 @@ export function DevicesPage() {
     // Status counts
     const statusCounts = new Map<string, number>();
     for (const d of forStatus) {
-      const status = d.online === false ? 'Offline' : 'Online';
+      const status = healthLabel(d);
       statusCounts.set(status, (statusCounts.get(status) ?? 0) + 1);
     }
 

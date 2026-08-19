@@ -10,8 +10,10 @@ using Vidar.Host.Persistence;
 
 namespace Vidar.Host.Actors;
 
-public sealed class DeviceTwinActor : ReceiveActor
+public sealed class DeviceTwinActor : ReceiveActor, IWithUnboundedStash
 {
+    public IStash Stash { get; set; } = null!;
+
     private readonly ILoggingAdapter _log = Context.GetLogger();
     private readonly string _entityId;
     private readonly IDeviceStateRepository _stateRepo;
@@ -20,6 +22,12 @@ public sealed class DeviceTwinActor : ReceiveActor
     private readonly IActorRef _pluginRegistry;
     private DeviceConfiguration? _config;
     private readonly Dictionary<string, object> _states = new();
+
+    // In-memory health + freshness so health flips persist without re-reading Mongo.
+    // LastUpdated tracks the last *received data*, never a health transition.
+    private bool _online = true;
+    private string? _healthReason;
+    private DateTime _lastUpdated;
 
     public static Props Props(string entityId, IDeviceStateRepository stateRepo, IDeviceRepository deviceRepo, IHistoryRepository historyRepo) =>
         Akka.Actor.Props.Create(() => new DeviceTwinActor(entityId, stateRepo, deviceRepo, historyRepo));
@@ -32,41 +40,90 @@ public sealed class DeviceTwinActor : ReceiveActor
         _historyRepo = historyRepo;
         _pluginRegistry = ActorRegistry.For(Context.System).Get<PluginRegistry>();
 
+        // The persisted config/state load runs off the actor thread, so it must not touch fields
+        // directly: it comes back as a message and every other message waits (stashed) until it is
+        // applied. Without this, a health message arriving first both loses its flip to the stale
+        // loaded document and persists an empty state document over the real one.
+        Become(Loading);
+    }
+
+    private void Loading()
+    {
+        Receive<Loaded>(msg =>
+        {
+            ApplyLoaded(msg);
+            BecomeReady();
+        });
+        Receive<Status.Failure>(f =>
+        {
+            _log.Warning(f.Cause, "Failed to load persisted state for {EntityId}; starting empty", _entityId);
+            BecomeReady();
+        });
+        ReceiveAny(_ => Stash.Stash());
+    }
+
+    private void BecomeReady()
+    {
+        Become(Ready);
+        Stash.UnstashAll();
+    }
+
+    private void Ready()
+    {
         ReceiveAsync<DeviceStateUpdate>(HandleStateUpdate);
         ReceiveAsync<DeviceCommand>(HandleCommand);
-        ReceiveAsync<DeviceOffline>(HandleDeviceOffline);
+        // DeviceOffline is the legacy reason-less alias for DeviceUnhealthy.
+        ReceiveAsync<DeviceOffline>(msg => HandleDeviceUnhealthy(new DeviceUnhealthy(msg.DeviceId, "offline")));
+        ReceiveAsync<DeviceUnhealthy>(HandleDeviceUnhealthy);
+        ReceiveAsync<DeviceHealthy>(HandleDeviceHealthy);
     }
+
+    private sealed record Loaded(DeviceConfiguration? Config, DeviceState? State);
 
     protected override void PreStart()
     {
         base.PreStart();
-        LoadConfigAsync().PipeTo(Self);
+        LoadAsync().PipeTo(Self);
     }
 
-    private async Task LoadConfigAsync()
+    private async Task<Loaded> LoadAsync()
     {
-        if (Guid.TryParse(_entityId, out var deviceId))
-        {
-            _config = await _deviceRepo.GetByIdAsync(deviceId);
-            var existingState = await _stateRepo.GetByDeviceIdAsync(deviceId);
-            if (existingState != null)
-            {
-                foreach (var kvp in existingState.States)
-                    _states[kvp.Key] = kvp.Value;
-            }
-        }
+        // A non-Guid entity id has nothing to load, but initialization still has to complete.
+        if (!Guid.TryParse(_entityId, out var deviceId)) return new Loaded(null, null);
+        var config = await _deviceRepo.GetByIdAsync(deviceId);
+        var existingState = await _stateRepo.GetByDeviceIdAsync(deviceId);
+        return new Loaded(config, existingState);
+    }
+
+    private void ApplyLoaded(Loaded loaded)
+    {
+        _config = loaded.Config;
+        if (loaded.State is not { } existingState) return;
+        foreach (var kvp in existingState.States)
+            _states[kvp.Key] = kvp.Value;
+        _online = existingState.Online;
+        _healthReason = existingState.HealthReason;
+        _lastUpdated = existingState.LastUpdated;
     }
 
     private async Task HandleStateUpdate(DeviceStateUpdate update)
     {
         _states[update.CapabilityKey] = update.Value;
         var now = DateTime.UtcNow;
+        // Arriving data is the strongest health evidence: it clears any reported unhealth.
+        var wasOnline = _online;
+        var oldReason = _healthReason;
+        _online = true;
+        _healthReason = null;
+        _lastUpdated = now;
+        EmitHealthIfTransitioned(update.DeviceId, wasOnline, oldReason);
         var state = new DeviceState
         {
             DeviceId = update.DeviceId,
             States = new Dictionary<string, object>(_states),
             LastUpdated = now,
-            Online = true
+            Online = true,
+            HealthReason = null
         };
         try { await _stateRepo.UpsertAsync(state); }
         catch (Exception ex) { _log.Warning(ex, "Failed to persist state for device {DeviceId}", update.DeviceId); }
@@ -88,18 +145,58 @@ public sealed class DeviceTwinActor : ReceiveActor
         mediator.Tell(new Publish("device-state-changes", new DeviceStateChanged(update.DeviceId, update.CapabilityKey, update.Value, now)));
     }
 
-    private async Task HandleDeviceOffline(DeviceOffline msg)
+    private async Task HandleDeviceUnhealthy(DeviceUnhealthy msg)
     {
-        _log.Info("Device {DeviceId} is offline", msg.DeviceId);
+        var wasOnline = _online;
+        var oldReason = _healthReason;
+        _online = false;
+        _healthReason = msg.Reason;
+        if (wasOnline)
+            _log.Info("Device {DeviceId} is unhealthy: {Reason}", msg.DeviceId, msg.Reason);
+        // Nothing changed => nothing to emit and nothing to write (a re-reported episode is
+        // routine: Loxone reports every control healthy on each reconnect).
+        if (!HealthTransitioned(wasOnline, oldReason)) return;
+        EmitHealthIfTransitioned(msg.DeviceId, wasOnline, oldReason);
+        await PersistHealthAsync(msg.DeviceId);
+    }
+
+    private async Task HandleDeviceHealthy(DeviceHealthy msg)
+    {
+        var wasOnline = _online;
+        var oldReason = _healthReason;
+        _online = true;
+        _healthReason = null;
+        if (!wasOnline)
+            _log.Info("Device {DeviceId} is healthy again", msg.DeviceId);
+        if (!HealthTransitioned(wasOnline, oldReason)) return;
+        EmitHealthIfTransitioned(msg.DeviceId, wasOnline, oldReason);
+        await PersistHealthAsync(msg.DeviceId);
+    }
+
+    private bool HealthTransitioned(bool wasOnline, string? oldReason) =>
+        wasOnline != _online || oldReason != _healthReason;
+
+    private void EmitHealthIfTransitioned(Guid deviceId, bool wasOnline, string? oldReason)
+    {
+        if (!HealthTransitioned(wasOnline, oldReason)) return;
+        var mediator = DistributedPubSub.Get(Context.System).Mediator;
+        mediator.Tell(new Publish("device-health-changes",
+            new DeviceHealthChanged(deviceId, _online, _healthReason)));
+    }
+
+    private async Task PersistHealthAsync(Guid deviceId)
+    {
         var state = new DeviceState
         {
-            DeviceId = msg.DeviceId,
+            DeviceId = deviceId,
             States = new Dictionary<string, object>(_states),
-            LastUpdated = DateTime.UtcNow,
-            Online = false
+            // Health flips keep the timestamp of the last received data.
+            LastUpdated = _lastUpdated,
+            Online = _online,
+            HealthReason = _healthReason
         };
         try { await _stateRepo.UpsertAsync(state); }
-        catch (Exception ex) { _log.Warning(ex, "Failed to persist offline state for device {DeviceId}", msg.DeviceId); }
+        catch (Exception ex) { _log.Warning(ex, "Failed to persist health for device {DeviceId}", deviceId); }
     }
 
     private async Task HandleCommand(DeviceCommand command)

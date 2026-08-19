@@ -28,6 +28,17 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
     private string? _lastError;
 
     private sealed class RepublishStatus { public static readonly RepublishStatus Instance = new(); }
+    private sealed class DataWatchdogCheck { public static readonly DataWatchdogCheck Instance = new(); }
+
+    // Data-freshness watchdog (ExpectDataEvery): trips to a synthesized error when no data
+    // lands within 3x the declared interval. The explicitly-set status above is never
+    // overwritten by the watchdog, so recovery restores it exactly.
+    private TimeSpan? _dataInterval;
+    private DateTime _lastData;
+    private bool _watchdogTripped;
+    // Coarse elapsed text carried by the last publish, so a tripped watchdog republishes only when
+    // that text actually changes rather than once per (possibly 2 s) check.
+    private string? _lastPublishedElapsed;
 
     protected abstract string PluginId { get; }
 
@@ -80,6 +91,8 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
         // Heartbeat: re-announce the last status so presence survives the application-status
         // pubsub subscription race on a freshly-started node and host/status-actor restarts.
         Receive<RepublishStatus>(_ => DoPublishStatus());
+
+        Receive<DataWatchdogCheck>(_ => CheckDataFreshness());
     }
 
     protected override void PreStart()
@@ -99,11 +112,89 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
     protected void ReportState(Guid deviceId, string capabilityKey, object value)
     {
         ShardProxy.Tell(new DeviceStateUpdate(deviceId, capabilityKey, value));
+        DataReceived();
     }
+
+    /// <summary>
+    /// Declares that this plugin produces device data at least every <paramref name="interval"/>.
+    /// When no data (ReportState or DataReceived) lands within 3x the interval, the plugin is
+    /// reported as <c>error</c> with a "no data received for ..." reason; the next data restores
+    /// the last explicitly-set status. Call again (e.g. from OnConfigChanged) to re-arm with a
+    /// new interval.
+    /// </summary>
+    protected void ExpectDataEvery(TimeSpan interval)
+    {
+        _dataInterval = interval;
+        _lastData = DateTime.UtcNow;
+        _watchdogTripped = false;
+        Timers.StartPeriodicTimer("data-watchdog", DataWatchdogCheck.Instance, interval, interval);
+    }
+
+    /// <summary>Disarms the freshness watchdog (e.g. when the plugin is disabled).</summary>
+    protected void StopExpectingData()
+    {
+        _dataInterval = null;
+        Timers.Cancel("data-watchdog");
+        if (!_watchdogTripped) return;
+        _watchdogTripped = false;
+        DoPublishStatus();
+    }
+
+    /// <summary>
+    /// Feeds the freshness watchdog without reporting device state — for bridges that dedupe
+    /// unchanged data before ReportState: a successful-but-unchanged poll cycle still counts
+    /// as received data.
+    /// </summary>
+    protected void DataReceived()
+    {
+        _lastData = DateTime.UtcNow;
+        if (!_watchdogTripped) return;
+        _watchdogTripped = false;
+        Log.Info("Data resumed after watchdog trip; restoring status '{Status}'", _lastStatus);
+        DoPublishStatus();
+    }
+
+    private void CheckDataFreshness()
+    {
+        if (_dataInterval is not { } interval) return;
+        var elapsed = DateTime.UtcNow - _lastData;
+        if (elapsed < interval * 3) return;
+        if (!_watchdogTripped)
+        {
+            _watchdogTripped = true;
+            Log.Warning("No data received for {Elapsed} (expected every {Interval}); reporting error",
+                elapsed, interval);
+            DoPublishStatus();
+            return;
+        }
+        // While tripped, republish only when the coarse reason text has actually changed: the
+        // announced elapsed time stays fresh without one cluster-wide publish per check for as
+        // long as the outage lasts (a 2 s polling interval means days of them).
+        if (FormatElapsed(elapsed) != _lastPublishedElapsed)
+            DoPublishStatus();
+    }
+
+    private static string FormatElapsed(TimeSpan t) =>
+        t.TotalDays >= 1 ? $"{(int)t.TotalDays}d {t.Hours}h"
+        : t.TotalHours >= 1 ? $"{(int)t.TotalHours}h {t.Minutes}m"
+        : t.TotalMinutes >= 1 ? $"{(int)t.TotalMinutes}m"
+        : $"{Math.Max(0, (int)t.TotalSeconds)}s";
 
     protected void ReportOffline(Guid deviceId)
     {
         ShardProxy.Tell(new DeviceOffline(deviceId));
+    }
+
+    /// <summary>Reports a single device unreachable/broken with a reason; recover with <see cref="ReportDeviceHealthy"/>.</summary>
+    protected void ReportDeviceUnhealthy(Guid deviceId, string reason)
+    {
+        ShardProxy.Tell(new DeviceUnhealthy(deviceId, reason));
+    }
+
+    /// <summary>Reports a previously unhealthy device reachable again.</summary>
+    protected void ReportDeviceHealthy(Guid deviceId)
+    {
+        ShardProxy.Tell(new DeviceHealthy(deviceId));
     }
 
     protected void PublishStatus(string status, int deviceCount, string? error = null)
@@ -122,10 +213,25 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
             TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(15));
     }
 
+    /// <summary>Reports the plugin healthy (<c>running</c>), preserving the last announced device count.</summary>
+    protected void ReportPluginHealthy() =>
+        PublishStatus(PluginStatus.Running.ToWire(), _lastDeviceCount);
+
+    /// <summary>Reports the plugin unhealthy (<c>error</c>) with a reason, preserving the last announced device count.</summary>
+    protected void ReportPluginUnhealthy(string reason) =>
+        PublishStatus(PluginStatus.Error.ToWire(), _lastDeviceCount, reason);
+
     private void DoPublishStatus()
     {
+        // A tripped watchdog overrides the explicitly-set status on the wire (but never
+        // overwrites it): recovery announces the explicit status again unchanged.
+        var elapsedText = _watchdogTripped ? FormatElapsed(DateTime.UtcNow - _lastData) : null;
+        var (status, error) = _watchdogTripped
+            ? (PluginStatus.Error.ToWire(), $"no data received for {elapsedText}")
+            : (_lastStatus, _lastError);
+        _lastPublishedElapsed = elapsedText;
         Mediator.Tell(new Publish("application-status",
-            new ApplicationStatusUpdate(PluginId, _lastStatus, _lastDeviceCount, _lastError, AppType)));
+            new ApplicationStatusUpdate(PluginId, status, _lastDeviceCount, error, AppType)));
     }
 
     protected Guid? GetDeviceId(string nativeId) =>

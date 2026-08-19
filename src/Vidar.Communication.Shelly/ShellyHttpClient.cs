@@ -56,19 +56,15 @@ public sealed class ShellyHttpClient(HttpClient httpClient)
 
     // ── Gen1 (REST) ───────────────────────────────────────────────────────────
 
+    // Deliberately does not swallow failures (unlike GetDeviceInfoAsync, which is best-effort
+    // during discovery): a failed/timed-out poll here must propagate so the bridge's PollFailed
+    // health-reporting path (see PollDeviceAsync) sees it, matching GetStatusAsync's behavior.
     public async Task<JsonDocument?> GetGen1StatusAsync(string host)
     {
-        try
-        {
-            var response = await httpClient.GetAsync($"http://{host}/status");
-            response.EnsureSuccessStatusCode();
-            var stream = await response.Content.ReadAsStreamAsync();
-            return await JsonDocument.ParseAsync(stream);
-        }
-        catch
-        {
-            return null;
-        }
+        var response = await httpClient.GetAsync($"http://{host}/status");
+        response.EnsureSuccessStatusCode();
+        var stream = await response.Content.ReadAsStreamAsync();
+        return await JsonDocument.ParseAsync(stream);
     }
 
     public async Task Gen1SetSwitchAsync(string host, int channel, bool on)

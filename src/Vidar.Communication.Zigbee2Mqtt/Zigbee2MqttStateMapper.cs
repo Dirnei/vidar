@@ -115,6 +115,38 @@ public static class Zigbee2MqttStateMapper
         return result;
     }
 
+    /// <summary>
+    /// Parses a bridge/device availability payload (plain "online"/"offline", or JSON
+    /// <c>{"state":"online"}</c>). Returns null for anything else so callers can ignore it.
+    /// </summary>
+    public static bool? ParseOnlineState(string payload)
+    {
+        var trimmed = payload.Trim();
+        if (trimmed.Length == 0) return null;
+
+        if (trimmed[0] == '{')
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                if (doc.RootElement.TryGetProperty("state", out var stateProp) &&
+                    stateProp.ValueKind == JsonValueKind.String)
+                    return ParseOnlineToken(stateProp.GetString());
+            }
+            catch (JsonException) { /* not JSON we understand */ }
+            return null;
+        }
+
+        return ParseOnlineToken(trimmed.Trim('"'));
+    }
+
+    private static bool? ParseOnlineToken(string? token) => token switch
+    {
+        "online" => true,
+        "offline" => false,
+        _ => null
+    };
+
     private static object? MapSwitchValue(JsonElement element)
     {
         if (element.ValueKind is JsonValueKind.True or JsonValueKind.False)

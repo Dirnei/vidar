@@ -45,6 +45,19 @@ public sealed class ShellyBridgeActorTests : TestKit
         }
     }
 
+    // Fails every request until told to recover, so tests can drive an unhealthy->healthy edge.
+    private sealed class FlakyHandler : HttpMessageHandler
+    {
+        private volatile bool _healthy;
+
+        public void Recover() => _healthy = true;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(_healthy
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") }
+                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+    }
+
     // Regression: a device configured at runtime (RegisterDeviceForPolling arriving after the
     // bridge started) must become commandable without a restart. Previously the Shelly bridge
     // only registered the startup batch (OnPluginRegistered) and dropped runtime registrations.
@@ -96,5 +109,61 @@ public sealed class ShellyBridgeActorTests : TestKit
             () => Assert.Contains(handler.Snapshot(), r => r.Contains("/rpc/Cover.GoToPosition") && r.Contains("id=1") && r.Contains("pos=50")),
             TimeSpan.FromSeconds(5),
             TimeSpan.FromMilliseconds(100));
+    }
+
+    // Per-device HTTP reachability: a command that fails to reach the device must be reported
+    // unhealthy with a concrete reason (not silently swallowed, not a plugin-wide status flip).
+    [Fact]
+    public void Command_WhenDeviceUnreachable_ReportsDeviceUnhealthy()
+    {
+        var registry = ActorRegistry.For(Sys);
+        registry.Register<PluginRegistry>(CreateTestProbe());
+        var shardProxy = CreateTestProbe();
+        registry.Register<DeviceTwinRegion>(shardProxy);
+
+        var handler = new FlakyHandler();
+        var httpClient = new ShellyHttpClient(new HttpClient(handler));
+        var bridge = Sys.ActorOf(ShellyBridgeActor.Props(httpClient));
+
+        var deviceId = Guid.NewGuid();
+        const string nativeId = "AABBCCDDEE01";
+        const string host = "10.0.0.42";
+        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId, host, 2,
+            [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }]));
+
+        bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "switch", true));
+
+        var unhealthy = shardProxy.ExpectMsg<DeviceUnhealthy>(TimeSpan.FromSeconds(5));
+        Assert.Equal(deviceId, unhealthy.DeviceId);
+        Assert.Contains(host, unhealthy.Reason);
+    }
+
+    // Edge-triggered recovery: once a device's failure episode was reported, the next successful
+    // command must report it healthy again exactly once.
+    [Fact]
+    public void Command_AfterFailureThenSuccess_ReportsDeviceHealthy()
+    {
+        var registry = ActorRegistry.For(Sys);
+        registry.Register<PluginRegistry>(CreateTestProbe());
+        var shardProxy = CreateTestProbe();
+        registry.Register<DeviceTwinRegion>(shardProxy);
+
+        var handler = new FlakyHandler();
+        var httpClient = new ShellyHttpClient(new HttpClient(handler));
+        var bridge = Sys.ActorOf(ShellyBridgeActor.Props(httpClient));
+
+        var deviceId = Guid.NewGuid();
+        const string nativeId = "AABBCCDDEE02";
+        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId, "10.0.0.43", 2,
+            [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }]));
+
+        bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "switch", true));
+        var unhealthy = shardProxy.ExpectMsg<DeviceUnhealthy>(TimeSpan.FromSeconds(5));
+        Assert.Equal(deviceId, unhealthy.DeviceId);
+
+        handler.Recover();
+        bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "switch", true));
+        var healthy = shardProxy.ExpectMsg<DeviceHealthy>(TimeSpan.FromSeconds(5));
+        Assert.Equal(deviceId, healthy.DeviceId);
     }
 }

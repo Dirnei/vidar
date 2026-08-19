@@ -29,6 +29,12 @@ public sealed class DreoBridgeActor : PluginActorBase
     // Pending restarts waiting for old child to terminate: serial → (new cred, deviceId)
     private readonly Dictionary<string, (DreoDeviceCredential Cred, Guid DeviceId)> _pendingRestarts = new();
 
+    // Serials of currently-spawned children whose own broker connection is down (see
+    // DreoDeviceTransportChanged). No periodic republish cadence exists to watchdog against —
+    // dreo2mqtt only pushes on change, so device-data freshness isn't a meaningful signal here;
+    // "can this plugin reach the broker at all" is, which is what this aggregates.
+    private readonly HashSet<string> _offlineChildren = new();
+
     public DreoBridgeActor(string brokerHost, int brokerPort, string baseTopic)
     {
         _brokerHost = brokerHost;
@@ -43,6 +49,29 @@ public sealed class DreoBridgeActor : PluginActorBase
                 Log.Warning("No Dreo child actor for NativeId {NativeId}", cmd.NativeId);
         });
 
+        // A child reports its own MQTT broker connectivity; aggregate into plugin health.
+        // Edge-triggered: unhealthy only once ALL currently-spawned children have lost the
+        // broker (a single flaky device shouldn't flag the whole account down), healthy again
+        // as soon as any one of them reconnects.
+        Receive<DreoDeviceTransportChanged>(msg =>
+        {
+            if (!IsEnabled) return; // don't override an explicit "stopped" with error/running
+
+            if (msg.Transport == DreoTransport.Offline)
+            {
+                _offlineChildren.Add(msg.Serial);
+                if (_children.Count > 0 && _offlineChildren.Count == _children.Count)
+                    ReportPluginUnhealthy(msg.Reason ?? $"MQTT broker unreachable ({msg.Serial})");
+            }
+            else
+            {
+                var wasFullyOffline = _children.Count > 0 && _offlineChildren.Count == _children.Count;
+                _offlineChildren.Remove(msg.Serial);
+                if (wasFullyOffline)
+                    ReportPluginHealthy();
+            }
+        });
+
         // Spawn the replacement child only AFTER the old one has fully terminated.
         Receive<Terminated>(msg =>
         {
@@ -50,6 +79,9 @@ public sealed class DreoBridgeActor : PluginActorBase
                 return;
 
             _childSerials.Remove(msg.ActorRef);
+            // The old actor is gone; a replacement (if any) reports its own fresh transport
+            // status once it connects. Don't let a stale offline flag linger forever.
+            _offlineChildren.Remove(serial);
 
             if (_pendingRestarts.TryGetValue(serial, out var pending))
             {
@@ -80,12 +112,16 @@ public sealed class DreoBridgeActor : PluginActorBase
             DiscoverAll();
 
         PublishStatus("running", _children.Count);
+        ReannounceIfAllChildrenOffline();
     }
 
     protected override void OnConfigChanged(bool enabled, Dictionary<string, string> settings)
     {
         if (!enabled)
         {
+            // Children are about to stop reporting; a stale offline set must not survive a
+            // disable/enable cycle and wedge the plugin at error.
+            _offlineChildren.Clear();
             PublishStatus("stopped", 0);
             return;
         }
@@ -93,6 +129,17 @@ public sealed class DreoBridgeActor : PluginActorBase
         RefreshManifest(settings);
         DiscoverAll();
         PublishStatus("running", _children.Count);
+        ReannounceIfAllChildrenOffline();
+    }
+
+    // Child transport reporting is edge-triggered, so children that are already Offline will never
+    // re-send DreoDeviceTransportChanged. Without this, any config save (or a re-sent
+    // PluginRegistered) while the broker is down wedges the plugin at "running" until a child
+    // actually reconnects.
+    private void ReannounceIfAllChildrenOffline()
+    {
+        if (_children.Count > 0 && _offlineChildren.Count == _children.Count)
+            ReportPluginUnhealthy($"MQTT broker unreachable ({string.Join(", ", _offlineChildren)})");
     }
 
     // Called by base after it records the device in _configuredDevices

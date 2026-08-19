@@ -25,10 +25,13 @@ public sealed class EcowittBridgeActor : PluginActorBase
     private Guid _deviceId;
     private string? _nativeId;
     private bool _discovered;
-    private DateTime _lastMessageUtc = DateTime.MinValue;
 
     private sealed class ConnectToBroker { public static readonly ConnectToBroker Instance = new(); }
     private sealed class CheckConnection { public static readonly CheckConnection Instance = new(); }
+    // Raised from the HiveMQ client's own thread via OnDisconnectReceived; routed through a
+    // message (rather than calling ReportPluginUnhealthy directly off that thread) so the
+    // health report happens on the actor thread like everything else.
+    private sealed record BrokerDisconnected(string Reason);
     // Internal (not private) so tests can drive the payload path without a live broker.
     internal sealed record PayloadReceived(string Payload);
 
@@ -39,6 +42,7 @@ public sealed class EcowittBridgeActor : PluginActorBase
     {
         ReceiveAsync<ConnectToBroker>(_ => ConnectAsync());
         Receive<CheckConnection>(_ => OnCheckConnection());
+        Receive<BrokerDisconnected>(msg => OnBrokerDisconnected(msg.Reason));
         Receive<PayloadReceived>(msg => OnPayload(msg.Payload));
     }
 
@@ -62,10 +66,12 @@ public sealed class EcowittBridgeActor : PluginActorBase
         if (enabled && ApplySettings(settings))
         {
             Self.Tell(ConnectToBroker.Instance);
+            ArmDataWatchdog();
         }
         else
         {
             // Disabled, or enabled but not yet configured — stay idle, no broker contact.
+            StopExpectingData();
             PublishStatus(enabled ? "unconfigured" : "stopped", _discovered ? 1 : 0);
         }
     }
@@ -75,11 +81,26 @@ public sealed class EcowittBridgeActor : PluginActorBase
         if (enabled && ApplySettings(settings))
         {
             Self.Tell(ConnectToBroker.Instance);
+            ArmDataWatchdog();
             return;
         }
 
         _ = DisconnectAsync();
+        StopExpectingData();
         PublishStatus(enabled ? "unconfigured" : "stopped", _discovered ? 1 : 0);
+    }
+
+    /// <summary>
+    /// Arms (or re-arms) the platform data-freshness watchdog using the station's expected
+    /// reporting cadence. Vidar has no dedicated "report interval" setting for the gateway —
+    /// <c>staleAfterSeconds</c> (docs/ecowitt-gateway-setup.md) is the closest user-tunable
+    /// stand-in, so it doubles as the watchdog interval; the base class's own 3x grace period
+    /// then applies on top (so the default 300s setting trips at 900s of silence).
+    /// </summary>
+    private void ArmDataWatchdog()
+    {
+        if (_config is not { } config) return;
+        ExpectDataEvery(TimeSpan.FromSeconds(Math.Max(1, config.StaleAfterSeconds)));
     }
 
     /// <summary>
@@ -145,9 +166,9 @@ public sealed class EcowittBridgeActor : PluginActorBase
                 if (!string.IsNullOrEmpty(payload))
                     self.Tell(new PayloadReceived(payload));
             };
-            _mqttClient.OnDisconnectReceived += (_, _) =>
+            _mqttClient.OnDisconnectReceived += (_, e) =>
             {
-                Log.Warning("Ecowitt MQTT disconnected");
+                self.Tell(new BrokerDisconnected(e.DisconnectPacket.DisconnectReasonCode.ToString()));
             };
 
             var result = await _mqttClient.ConnectAsync();
@@ -159,14 +180,22 @@ public sealed class EcowittBridgeActor : PluginActorBase
 
             Log.Info("Connected to {Host}:{Port}, subscribed to {Topic}(/#)",
                 config.MqttHost, config.MqttPort, config.Topic);
+            // Healthy again, but publish the real device count (ReportPluginHealthy would preserve
+            // the last announced one, which is 0 on a fresh start).
             PublishStatus("running", _discovered ? 1 : 0);
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Failed to connect to MQTT broker at {Host}:{Port}",
                 config.MqttHost, config.MqttPort);
-            PublishStatus("error", _discovered ? 1 : 0, ex.Message);
+            ReportPluginUnhealthy($"MQTT broker connection failed: {ex.Message}");
         }
+    }
+
+    private void OnBrokerDisconnected(string reason)
+    {
+        Log.Warning("Ecowitt MQTT disconnected: {Reason}", reason);
+        ReportPluginUnhealthy($"MQTT broker disconnected: {reason}");
     }
 
     private async Task DisconnectAsync()
@@ -188,8 +217,6 @@ public sealed class EcowittBridgeActor : PluginActorBase
             Log.Warning("Ecowitt payload missing PASSKEY — ignoring");
             return;
         }
-
-        _lastMessageUtc = DateTime.UtcNow;
 
         // Resolve the target device id on EVERY payload. Until the station is adopted,
         // GetDeviceId returns null and we report to a stable synthetic id; once the user
@@ -221,20 +248,16 @@ public sealed class EcowittBridgeActor : PluginActorBase
     private void OnCheckConnection()
     {
         // Nothing to watch while disabled or not yet configured.
-        if (!IsEnabled || _config is not { } config)
+        if (!IsEnabled || _config is not { })
             return;
 
         if (_mqttClient == null || !_mqttClient.IsConnected())
         {
             Log.Warning("Ecowitt MQTT not connected, reconnecting...");
             Self.Tell(ConnectToBroker.Instance);
-            return;
         }
 
-        if (_discovered && config.StaleAfterSeconds > 0 &&
-            (DateTime.UtcNow - _lastMessageUtc).TotalSeconds > config.StaleAfterSeconds)
-        {
-            PublishStatus("degraded", 1, $"No data received for over {config.StaleAfterSeconds}s");
-        }
+        // Station-silent-while-broker-up is now caught by the ExpectDataEvery watchdog
+        // (armed in ArmDataWatchdog, fed by ReportState via OnPayload), not here.
     }
 }

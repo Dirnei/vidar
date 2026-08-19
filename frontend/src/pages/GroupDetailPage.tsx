@@ -10,7 +10,7 @@ import {
   sendGroupCommand,
   getDevice,
 } from '../api/client';
-import { subscribeDeviceState } from '../api/sse';
+import { subscribeDeviceHealth, subscribeDeviceState, subscribePluginHealth } from '../api/sse';
 import { useCoalescedReload } from '../utils/coalesce';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { ProgressBar } from '../components/ProgressBar';
@@ -57,8 +57,12 @@ export function GroupDetailPage() {
 
   useEffect(() => {
     loadGroup();
-    const unsub = subscribeDeviceState(() => scheduleReload());
-    return unsub;
+    const unsubs = [
+      subscribeDeviceState(() => scheduleReload()),
+      subscribeDeviceHealth(() => scheduleReload()),
+      subscribePluginHealth(() => scheduleReload()),
+    ];
+    return () => unsubs.forEach((u) => u());
   }, [loadGroup, scheduleReload]);
 
   async function enterEditMode() {

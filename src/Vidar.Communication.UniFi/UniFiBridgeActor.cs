@@ -30,6 +30,10 @@ public sealed class UniFiBridgeActor : PluginActorBase
     private UniFiProtectApiClient? _protectClient;
     private readonly Dictionary<string, (Guid DeviceId, UniFiCamera Camera)> _camerasByMac = new();
 
+    // Edge-triggered: only the first failure of a poll episode reports unhealthy; the base
+    // status heartbeat re-announces it. Reset whenever a poll succeeds or config restarts.
+    private bool _pollUnhealthy;
+
     protected override string PluginId => "unifi";
 
     // Internal messages
@@ -141,13 +145,18 @@ public sealed class UniFiBridgeActor : PluginActorBase
         {
             Log.Info("UniFi integration is disabled — polling stopped");
             var deviceCount = _devicesByMac.Count + _clientsById.Count + _camerasByMac.Count;
+            // Disarm first: a tripped watchdog overrides the published status, so publishing
+            // "stopped" before StopExpectingData emits a spurious error->stopped pair.
+            StopExpectingData();
             PublishStatus("stopped", deviceCount);
+            _pollUnhealthy = false;
             return;
         }
 
         if (!settings.TryGetValue("host", out var host) || string.IsNullOrWhiteSpace(host))
         {
             Log.Warning("UniFi integration enabled but no host configured — waiting");
+            StopExpectingData();
             return;
         }
 
@@ -169,6 +178,11 @@ public sealed class UniFiBridgeActor : PluginActorBase
         _siteId = siteId ?? "default";
 
         Log.Info("UniFi configured: host={Host}, siteId={SiteId}, pollInterval={Interval}s", host, _siteId, _pollIntervalSeconds);
+
+        // Arm the data-freshness watchdog against the configured cadence; re-armed here on
+        // every (re)configuration, including OnConfigChanged.
+        _pollUnhealthy = false;
+        ExpectDataEvery(TimeSpan.FromSeconds(_pollIntervalSeconds));
 
         // Start initial fetch
         Timers.StartSingleTimer("initial-fetch", InitialFetch.Instance, TimeSpan.FromSeconds(2));
@@ -215,8 +229,11 @@ public sealed class UniFiBridgeActor : PluginActorBase
         catch (Exception ex)
         {
             Log.Error(ex, "UniFi initial fetch failed, retrying in 30s");
-            var deviceCount = _devicesByMac.Count + _clientsById.Count + _camerasByMac.Count;
-            PublishStatus("error", deviceCount, ex.Message);
+            if (!_pollUnhealthy)
+            {
+                _pollUnhealthy = true;
+                ReportPluginUnhealthy(ex.Message);
+            }
             Timers.StartSingleTimer("initial-fetch-retry", InitialFetch.Instance, TimeSpan.FromSeconds(30));
         }
     }
@@ -241,13 +258,22 @@ public sealed class UniFiBridgeActor : PluginActorBase
             await PollClientsAsync();
             await PollCamerasAsync();
             var deviceCount = _devicesByMac.Count + _clientsById.Count + _camerasByMac.Count;
+
+            // A successful cycle always counts as fresh data for the watchdog, even though the
+            // per-cycle state pushes below go straight to ShardProxy and dedupe/short-circuit
+            // rather than routing through ReportState.
+            DataReceived();
+            _pollUnhealthy = false;
             PublishStatus("running", deviceCount);
         }
         catch (Exception ex)
         {
             Log.Error(ex, "UniFi poll failed");
-            var deviceCount = _devicesByMac.Count + _clientsById.Count + _camerasByMac.Count;
-            PublishStatus("error", deviceCount, ex.Message);
+            if (!_pollUnhealthy)
+            {
+                _pollUnhealthy = true;
+                ReportPluginUnhealthy(ex.Message);
+            }
         }
     }
 

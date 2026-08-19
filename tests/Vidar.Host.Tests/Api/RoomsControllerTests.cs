@@ -1,6 +1,9 @@
+using Akka.Hosting;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Vidar.Core.Model;
+using Vidar.Host.Actors;
 using Vidar.Host.Api;
 using Vidar.Host.Api.Dto;
 using Vidar.Host.Persistence;
@@ -15,7 +18,8 @@ public class RoomsControllerTests
 
     public RoomsControllerTests()
     {
-        _sut = new RoomsController(_roomRepo, _deviceRepo, Substitute.For<IDeviceStateRepository>(), Substitute.For<IGroupRepository>());
+        _sut = new RoomsController(_roomRepo, _deviceRepo, Substitute.For<IDeviceStateRepository>(), Substitute.For<IGroupRepository>(),
+            Substitute.For<IRequiredActor<ApplicationStatusActor>>(), NullLogger<RoomsController>.Instance);
     }
 
     [Fact]

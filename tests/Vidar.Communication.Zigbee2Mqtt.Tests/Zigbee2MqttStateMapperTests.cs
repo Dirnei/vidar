@@ -86,4 +86,33 @@ public class Zigbee2MqttStateMapperTests
         var updates = Zigbee2MqttStateMapper.MapState(json, known);
         Assert.DoesNotContain(updates, u => u.CapabilityKey == "linkquality");
     }
+
+    [Theory]
+    [InlineData("online", true)]
+    [InlineData("offline", false)]
+    [InlineData("\"online\"", true)]
+    [InlineData("\"offline\"", false)]
+    public void ParseOnlineState_PlainStringPayload_ParsesCorrectly(string payload, bool expected)
+    {
+        Assert.Equal(expected, Zigbee2MqttStateMapper.ParseOnlineState(payload));
+    }
+
+    [Theory]
+    [InlineData("""{"state":"online"}""", true)]
+    [InlineData("""{"state":"offline"}""", false)]
+    public void ParseOnlineState_JsonPayload_ParsesCorrectly(string payload, bool expected)
+    {
+        Assert.Equal(expected, Zigbee2MqttStateMapper.ParseOnlineState(payload));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("unknown")]
+    [InlineData("""{"state":"unknown"}""")]
+    [InlineData("""{"foo":"bar"}""")]
+    [InlineData("not json {")]
+    public void ParseOnlineState_UnrecognizedPayload_ReturnsNull(string payload)
+    {
+        Assert.Null(Zigbee2MqttStateMapper.ParseOnlineState(payload));
+    }
 }

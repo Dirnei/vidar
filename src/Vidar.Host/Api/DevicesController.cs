@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Vidar.Core.Messages;
 using Vidar.Core.Plugins;
 using Vidar.Core.Sharding;
+using Vidar.Host.Actors;
 using Vidar.Host.Api.Dto;
 using Vidar.Host.Persistence;
 
@@ -20,6 +21,7 @@ public sealed class DevicesController : ControllerBase
     private readonly IHistoryRepository _historyRepo;
     private readonly IRequiredActor<DeviceTwinRegion> _twinRegion;
     private readonly IRequiredActor<PluginRegistry> _pluginRegistryProvider;
+    private readonly IRequiredActor<ApplicationStatusActor> _statusActorProvider;
     private readonly ILogger<DevicesController> _logger;
 
     public DevicesController(
@@ -30,6 +32,7 @@ public sealed class DevicesController : ControllerBase
         IHistoryRepository historyRepo,
         IRequiredActor<DeviceTwinRegion> twinRegion,
         IRequiredActor<PluginRegistry> pluginRegistryProvider,
+        IRequiredActor<ApplicationStatusActor> statusActorProvider,
         ILogger<DevicesController> logger)
     {
         _deviceRepo = deviceRepo;
@@ -39,8 +42,12 @@ public sealed class DevicesController : ControllerBase
         _historyRepo = historyRepo;
         _twinRegion = twinRegion;
         _pluginRegistryProvider = pluginRegistryProvider;
+        _statusActorProvider = statusActorProvider;
         _logger = logger;
     }
+
+    private Task<Dictionary<string, ApplicationStatusUpdate>> GetPluginStatusesAsync() =>
+        PluginStatusLookup.FetchAsync(_statusActorProvider, _logger);
 
     [HttpGet]
     public async Task<IActionResult> GetAll()
@@ -49,6 +56,7 @@ public sealed class DevicesController : ControllerBase
         var states = await _stateRepo.GetAllAsync();
         var rooms = await _roomRepo.GetAllAsync();
         var groups = await _groupRepo.GetAllAsync();
+        var pluginStatuses = await GetPluginStatusesAsync();
         var stateMap = states.ToDictionary(s => s.DeviceId);
         var roomMap = rooms.ToDictionary(r => r.Id, r => r.Name);
         // Build deviceId -> (groupId, groupName) lookup
@@ -65,9 +73,12 @@ public sealed class DevicesController : ControllerBase
             roomMap.TryGetValue(d.RoomId, out var roomName);
             deviceGroupMap.TryGetValue(d.Id, out var groupInfo);
             var stateDict = state?.States;
+            pluginStatuses.TryGetValue(d.CommunicationType, out var pluginStatus);
+            var (health, healthReason) = DeviceHealthJoin.Effective(state?.Online, state?.HealthReason, pluginStatus);
             return new DeviceResponse(d.Id, d.Name, d.RoomId, roomName, d.CommunicationType, d.Capabilities, stateDict, state?.Online, d.Settings,
                 groupInfo.GroupId == Guid.Empty ? null : groupInfo.GroupId,
-                groupInfo.GroupName);
+                groupInfo.GroupName,
+                health, healthReason, state?.LastUpdated);
         }).ToList();
 
         return Ok(response);
@@ -86,10 +97,15 @@ public sealed class DevicesController : ControllerBase
         var groups = await _groupRepo.GetAllAsync();
         var group = groups.FirstOrDefault(g => g.DeviceIds.Contains(id));
 
+        var pluginStatuses = await GetPluginStatusesAsync();
+        pluginStatuses.TryGetValue(device.CommunicationType, out var pluginStatus);
+        var (health, healthReason) = DeviceHealthJoin.Effective(state?.Online, state?.HealthReason, pluginStatus);
+
         return Ok(new DeviceResponse(
             device.Id, device.Name, device.RoomId, room?.Name,
             device.CommunicationType, device.Capabilities, stateDict, state?.Online, device.Settings,
-            group?.Id, group?.Name));
+            group?.Id, group?.Name,
+            health, healthReason, state?.LastUpdated));
     }
 
     [HttpPost("{id:guid}/command")]

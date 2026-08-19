@@ -9,6 +9,12 @@ public sealed record ControlsDiscovered(string Serial, LoxoneStructure Structure
 // tag DeviceStateUpdates and route commands without re-deriving id assignment itself.
 public sealed record ControlIds(string Serial, Dictionary<string, Guid> ByUuid);
 
+// Child -> bridge: this Miniserver's own MQTT broker connection came up or went down. The bridge
+// aggregates these into plugin health — a Loxone integration whose Miniservers are all unreachable
+// must not keep announcing "running" (its per-control reports can't fire: _controls is empty until
+// a structure arrives over that very connection).
+public sealed record LoxoneTransportChanged(string Serial, bool Online, string? Reason);
+
 // Bridge -> child: a device registration resolved (or changed) a control's stable deviceId after
 // the child already ran discovery. Retained MQTT structure can race the cluster registration
 // round-trip, so a control may have been tagged with an unresolved (ephemeral) id; this re-tags it

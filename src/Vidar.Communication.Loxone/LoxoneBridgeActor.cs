@@ -21,6 +21,11 @@ public sealed class LoxoneBridgeActor : PluginActorBase
     // serial -> per-Miniserver child (owns that serial's MQTT connection)
     private readonly Dictionary<string, IActorRef> _children = new();
 
+    // Serials whose own broker connection is down (see LoxoneTransportChanged). Aggregated into
+    // plugin health: one flaky Miniserver shouldn't flag the whole integration down, but ALL of
+    // them unreachable means this plugin demonstrably cannot deliver device data.
+    private readonly HashSet<string> _offlineChildren = new();
+
     public LoxoneBridgeActor(string brokerHost, int brokerPort, string baseTopic)
     {
         _brokerHost = brokerHost;
@@ -63,6 +68,28 @@ public sealed class LoxoneBridgeActor : PluginActorBase
             PublishStatus("running", _children.Count);
         });
 
+        // A child reports its own MQTT broker connectivity; aggregate into plugin health.
+        // Edge-triggered: unhealthy only once ALL currently-spawned children have lost the broker,
+        // healthy again as soon as any one of them reconnects.
+        Receive<LoxoneTransportChanged>(msg =>
+        {
+            if (!IsEnabled) return; // don't override an explicit "stopped" with error/running
+
+            if (!msg.Online)
+            {
+                _offlineChildren.Add(msg.Serial);
+                if (_children.Count > 0 && _offlineChildren.Count == _children.Count)
+                    ReportPluginUnhealthy(msg.Reason ?? $"MQTT broker unreachable ({msg.Serial})");
+            }
+            else
+            {
+                var wasFullyOffline = _children.Count > 0 && _offlineChildren.Count == _children.Count;
+                _offlineChildren.Remove(msg.Serial);
+                if (wasFullyOffline)
+                    ReportPluginHealthy();
+            }
+        });
+
         // Route a command to the child owning its serial (NativeId = "<serial>/<uuid>").
         Receive<DeviceCommand>(cmd =>
         {
@@ -77,12 +104,23 @@ public sealed class LoxoneBridgeActor : PluginActorBase
     {
         SyncChildren(enabled, settings);
         PublishStatus(enabled ? "running" : "stopped", _children.Count);
+        ReannounceIfAllChildrenOffline();
     }
 
     protected override void OnConfigChanged(bool enabled, Dictionary<string, string> settings)
     {
         SyncChildren(enabled, settings);
         PublishStatus(enabled ? "running" : "stopped", _children.Count);
+        ReannounceIfAllChildrenOffline();
+    }
+
+    // Child transport reporting is edge-triggered, so children that are already Offline will never
+    // re-send LoxoneTransportChanged. Without this, any config save (or a re-sent PluginRegistered)
+    // while the broker is down wedges the plugin at "running" until a child actually reconnects.
+    private void ReannounceIfAllChildrenOffline()
+    {
+        if (_children.Count > 0 && _offlineChildren.Count == _children.Count)
+            ReportPluginUnhealthy($"MQTT broker unreachable ({string.Join(", ", _offlineChildren)})");
     }
 
     // A device registration arrived (bulk on plugin (re)register, or a single freshly-accepted
@@ -111,6 +149,8 @@ public sealed class LoxoneBridgeActor : PluginActorBase
             {
                 Context.Stop(child);
                 _children.Remove(serial);
+                // A removed Miniserver must not keep the aggregate stuck at "all offline".
+                _offlineChildren.Remove(serial);
             }
         }
 

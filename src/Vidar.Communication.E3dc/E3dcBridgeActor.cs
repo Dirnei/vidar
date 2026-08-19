@@ -56,7 +56,10 @@ public sealed class E3dcBridgeActor : PluginActorBase
         if (enabled)
             StartClient(settings);
         else
+        {
             Log.Info("E3DC plugin registered but disabled");
+            StopExpectingData();
+        }
     }
 
     protected override void OnConfigChanged(bool enabled, Dictionary<string, string> settings)
@@ -66,6 +69,7 @@ public sealed class E3dcBridgeActor : PluginActorBase
         else
         {
             DisposeClient();
+            StopExpectingData();
             PublishStatus("stopped", 0);
         }
     }
@@ -85,6 +89,7 @@ public sealed class E3dcBridgeActor : PluginActorBase
         {
             Log.Warning("E3DC host not configured — staying idle");
             PublishStatus("error", 0, "Host not configured");
+            StopExpectingData();
             return;
         }
 
@@ -110,6 +115,11 @@ public sealed class E3dcBridgeActor : PluginActorBase
         });
 
         Log.Info("E3DC client started, polling {Host}:{Port} every {Interval}s", host, port, pollSeconds);
+
+        // The RSCP client's RestartWithBackoffFlow swallows connection/auth failures internally
+        // (silent retry, no message ever reaches Subscribe<T>) — the freshness watchdog is the
+        // only way to detect a stuck connection and stop announcing a stale "running".
+        ExpectDataEvery(TimeSpan.FromSeconds(pollSeconds));
 
         Timers.StartPeriodicTimer("status", StatusTick.Instance, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30));
     }

@@ -31,12 +31,18 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
     private IMaterializer? _materializer;
     private bool _sseStarted;
 
+    // Edge-trigger for the SSE stream's own health: RestartSource retries with backoff on every
+    // failed (re)connect attempt, so without this flag every retry would re-publish "unhealthy".
+    private bool _sseUnhealthy;
+
     private sealed class StreamInit { public static readonly StreamInit Instance = new(); }
     private sealed class StreamAck { public static readonly StreamAck Instance = new(); }
     private sealed class StreamComplete { public static readonly StreamComplete Instance = new(); }
     private sealed record StreamFailed(Exception Cause);
     private sealed class BeginSseStream { public static readonly BeginSseStream Instance = new(); }
     private sealed record TokenExchangeFailed(string Error);
+    private sealed record TokenRefreshFailed(string Error);
+    private sealed class NoTokensYet { public static readonly NoTokensYet Instance = new(); }
 
     public static Props Props() =>
         Akka.Actor.Props.Create(() => new HomeConnectBridgeActor());
@@ -55,7 +61,17 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
         Receive<TokenExchangeFailed>(msg =>
         {
             Log.Error("OAuth token exchange failed: {Error}", msg.Error);
-            PublishStatus("error", 0, $"OAuth token exchange failed: {msg.Error}");
+            ReportPluginUnhealthy($"OAuth token exchange failed: {msg.Error}");
+        });
+        Receive<TokenRefreshFailed>(msg =>
+        {
+            Log.Error("Home Connect token refresh failed: {Error}", msg.Error);
+            ReportPluginUnhealthy($"token refresh failed: {msg.Error}");
+        });
+        Receive<NoTokensYet>(_ =>
+        {
+            Log.Info("No Home Connect tokens found — waiting for OAuth authorization via /api/oauth/homeconnect/authorize");
+            PublishStatus("awaiting_auth", 0);
         });
 
         // Akka.Streams flow messages
@@ -138,6 +154,12 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
                 OpenBrowser = false,
             };
 
+        // Same override ExchangeCodeForTokensAsync already honors — kept in sync so tests (and a
+        // real proxy/dev setup) can point both the code-exchange and refresh calls at one endpoint.
+        var tokenEndpointOverride = settings.GetValueOrDefault("oauthTokenEndpoint");
+        if (!useSimulator && !string.IsNullOrEmpty(tokenEndpointOverride))
+            oauthOptions = oauthOptions with { TokenEndpoint = new Uri(tokenEndpointOverride) };
+
         _oauthFlow = new HomeConnectAuthorizationCodeFlow(oauthOptions);
 
         var builder = HomeConnectBuilder.Create();
@@ -152,6 +174,7 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
 
         _materializer = Context.Materializer();
         _sseStarted = false;
+        _sseUnhealthy = false;
 
         // Wire the response channel into the actor mailbox (safe — just plumbing, no auth needed)
         ChannelSource.FromReader(_client.Responses)
@@ -171,15 +194,30 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
 
     private async Task TryStartWithExistingTokensAsync()
     {
+        // Self/Context is only valid on the actor's own message-processing call stack — once this
+        // method awaits and resumes on a threadpool thread, re-reading the Self property throws
+        // NotSupportedException ("no active ActorContext"), which is swallowed here because this
+        // task is fire-and-forget. Capture the ref up front and use the captured value below.
+        var self = Self;
         try
         {
             await _oauthFlow!.GetAccessTokenAsync(CancellationToken.None);
-            Self.Tell(BeginSseStream.Instance);
+            self.Tell(BeginSseStream.Instance);
         }
-        catch (InvalidOperationException)
+        // The library throws this exact InvalidOperationException (and only this one) when no
+        // refresh token is on disk yet — a normal, expected state before the user has ever
+        // authorized, not a health problem. Any other failure — including a refresh attempt that
+        // reaches the token endpoint and gets rejected, which is also an InvalidOperationException —
+        // is a real token-refresh failure.
+        catch (InvalidOperationException ex) when (ex.Message.StartsWith("No refresh token available", StringComparison.Ordinal))
         {
-            Log.Info("No Home Connect tokens found — waiting for OAuth authorization via /api/oauth/homeconnect/authorize");
-            PublishStatus("awaiting_auth", 0);
+            // PublishStatus touches Timers and the last-status fields, so it has to run on the
+            // actor thread — same reason the sibling catch below marshals via self.Tell.
+            self.Tell(NoTokensYet.Instance);
+        }
+        catch (Exception ex)
+        {
+            self.Tell(new TokenRefreshFailed(ex.Message));
         }
     }
 
@@ -208,17 +246,44 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
         switch (message)
         {
             case HomeConnectEventMessage evt:
+                // Any message flowing through the stream — even a bare keep-alive — proves the SSE
+                // connection (and therefore the token used to open it) is working again.
+                if (_sseUnhealthy)
+                {
+                    _sseUnhealthy = false;
+                    Log.Info("Home Connect event stream recovered");
+                    ReportPluginHealthy();
+                }
                 OnEvent(evt);
                 break;
             case HomeConnectErrorMessage err:
                 Log.Warning("Home Connect error: {Key} — {Description}", err.Key, err.Description);
                 break;
             case SubscriptionDisconnectedMessage disc:
-                Log.Warning(disc.Reason, "SSE subscription disconnected");
+                OnSubscriptionDisconnected(disc);
                 break;
         }
 
         Sender.Tell(StreamAck.Instance);
+    }
+
+    private void OnSubscriptionDisconnected(SubscriptionDisconnectedMessage disc)
+    {
+        Log.Warning(disc.Reason, "SSE subscription disconnected");
+
+        // RestartSource.WithBackoff (TurboHomeConnect's internal reconnect machinery) retries this
+        // indefinitely on its own — that must not mask an unhealthy connection, but nor should every
+        // retry attempt re-publish the same failure. Report once per episode; recovery clears the flag.
+        if (_sseUnhealthy) return;
+        _sseUnhealthy = true;
+
+        // Opening (or reopening) the SSE connection always fetches a token first, so an
+        // InvalidOperationException here — the type GetAccessTokenAsync throws on refresh failure —
+        // means the token refresh failed, not a plain network blip.
+        var reason = disc.Reason is InvalidOperationException
+            ? $"token refresh failed: {disc.Reason.Message}"
+            : $"event stream disconnected: {disc.Reason?.Message ?? "unknown reason"}";
+        ReportPluginUnhealthy(reason);
     }
 
     private void OnEvent(HomeConnectEventMessage evt)
@@ -316,6 +381,9 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
 
     private async Task ExchangeCodeForTokensAsync(string code, string redirectUri)
     {
+        // See the comment in TryStartWithExistingTokensAsync — Self must be captured before the
+        // first await, not re-read from Context afterward.
+        var self = Self;
         try
         {
             var settings = Settings;
@@ -344,7 +412,7 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
 
             if (!response.IsSuccessStatusCode)
             {
-                Self.Tell(new TokenExchangeFailed($"Token endpoint returned {(int)response.StatusCode}: {body}"));
+                self.Tell(new TokenExchangeFailed($"Token endpoint returned {(int)response.StatusCode}: {body}"));
                 return;
             }
 
@@ -360,11 +428,11 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
             await store.SaveAsync(token, CancellationToken.None);
 
             Log.Info("OAuth tokens obtained and persisted, starting SSE stream");
-            Self.Tell(BeginSseStream.Instance);
+            self.Tell(BeginSseStream.Instance);
         }
         catch (Exception ex)
         {
-            Self.Tell(new TokenExchangeFailed(ex.Message));
+            self.Tell(new TokenExchangeFailed(ex.Message));
         }
     }
 

@@ -39,6 +39,9 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
     private sealed class ConnectToBroker { public static readonly ConnectToBroker Instance = new(); }
     private sealed class CheckConnection { public static readonly CheckConnection Instance = new(); }
     private sealed class RepublishDiscoveries { public static readonly RepublishDiscoveries Instance = new(); }
+    private sealed record BrokerDisconnected(string Reason);
+    private sealed record ProcessBridgeState(string Payload);
+    private sealed record ProcessAvailability(string FriendlyName, string Payload);
     public static Props Props(Zigbee2MqttConfig config) =>
         Akka.Actor.Props.Create(() => new Zigbee2MqttBridgeActor(config));
 
@@ -61,6 +64,13 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
 
         // Device list from inbound stream
         Receive<ProcessDeviceList>(msg => HandleDeviceList(msg.Payload));
+
+        // Bridge/device health from inbound stream
+        Receive<ProcessBridgeState>(msg => HandleBridgeState(msg.Payload));
+        Receive<ProcessAvailability>(msg => HandleAvailability(msg.FriendlyName, msg.Payload));
+
+        // MQTT client disconnect callback (raised off-actor-thread, marshalled via Tell)
+        Receive<BrokerDisconnected>(msg => ReportPluginUnhealthy(msg.Reason));
 
         // Outbound: receive commands from Pub/Sub, write to outbound channel
         Receive<DeviceCommand>(cmd =>
@@ -195,9 +205,12 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
             };
 
             var self = Self;
-            _mqttClient.OnDisconnectReceived += (_, _) =>
+            _mqttClient.OnDisconnectReceived += (_, e) =>
             {
                 Log.Warning("MQTT disconnected, will reconnect...");
+                // Raised on the MQTT client's own thread, not the actor's — marshal via Tell
+                // rather than touching actor state (Timers/fields) directly from here.
+                self.Tell(new BrokerDisconnected($"MQTT broker disconnected: {e.DisconnectPacket?.DisconnectReasonCode}"));
                 self.Tell(ConnectToBroker.Instance);
             };
 
@@ -212,12 +225,14 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
             StartInboundStream();
             StartOutboundStream();
 
+            // Healthy again, but publish the real device count (ReportPluginHealthy would preserve
+            // the last announced one, which is 0 until bridge/devices arrives).
             PublishStatus("running", _devicesByIeeeAddress.Count);
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Failed to connect to MQTT broker at {Host}:{Port}", _config.MqttHost, _config.MqttPort);
-            PublishStatus("error", _devicesByIeeeAddress.Count, ex.Message);
+            ReportPluginUnhealthy($"MQTT broker disconnected: {ex.Message}");
         }
     }
 
@@ -233,15 +248,27 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
             .Via(Flow.Create<(string Relative, string Payload)>()
                 .Select(t =>
                 {
-                    // Bridge messages: handle device list, skip the rest
+                    // Bridge messages: handle device list + bridge health, skip the rest
                     if (t.Relative == "bridge/devices")
                     {
                         bridgeActor.Tell(new ProcessDeviceList(t.Payload));
                         return (Updates: (List<(Guid DeviceId, string CapabilityKey, object Value)>?)null, t.Relative);
                     }
-                    if (t.Relative.StartsWith("bridge/") || t.Relative.Contains("/set") ||
-                        t.Relative.Contains("/get") || t.Relative.Contains("/availability"))
+                    if (t.Relative == "bridge/state")
+                    {
+                        bridgeActor.Tell(new ProcessBridgeState(t.Payload));
                         return (Updates: null, t.Relative);
+                    }
+                    if (t.Relative.StartsWith("bridge/") || t.Relative.Contains("/set") || t.Relative.Contains("/get"))
+                        return (Updates: null, t.Relative);
+
+                    // Per-device availability: report device health, not device state
+                    if (t.Relative.EndsWith("/availability"))
+                    {
+                        var friendlyName = t.Relative[..^"/availability".Length];
+                        bridgeActor.Tell(new ProcessAvailability(friendlyName, t.Payload));
+                        return (Updates: null, t.Relative);
+                    }
 
                     // Device state: parse, enrich with configured ID, produce updates
                     if (!_devicesByFriendlyName.TryGetValue(t.Relative, out var device))
@@ -382,6 +409,34 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
         {
             Log.Warning(ex, "Failed to parse Zigbee2MQTT device list");
         }
+    }
+
+    // --- Bridge/device health handling (called from inbound stream via actor message) ---
+
+    private void HandleBridgeState(string payload)
+    {
+        var online = Zigbee2MqttStateMapper.ParseOnlineState(payload);
+        if (online == null) return;
+
+        if (online == true)
+            ReportPluginHealthy();
+        else
+            ReportPluginUnhealthy("zigbee2mqtt bridge offline");
+    }
+
+    private void HandleAvailability(string friendlyName, string payload)
+    {
+        var online = Zigbee2MqttStateMapper.ParseOnlineState(payload);
+        if (online == null) return;
+
+        // Ignore devices z2m knows about but aren't registered in Vidar.
+        if (!_devicesByFriendlyName.TryGetValue(friendlyName, out var device)) return;
+        if (!_configuredDevices.TryGetValue(device.IeeeAddress, out var deviceId)) return;
+
+        if (online == true)
+            ReportDeviceHealthy(deviceId);
+        else
+            ReportDeviceUnhealthy(deviceId, "device offline (zigbee availability)");
     }
 
     private void PublishDiscoveries()

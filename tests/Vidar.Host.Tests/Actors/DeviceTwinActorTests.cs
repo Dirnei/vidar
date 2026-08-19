@@ -120,6 +120,177 @@ public sealed class DeviceTwinActorTests : TestKit
             TimeSpan.FromSeconds(3));
     }
 
+    [Fact]
+    public async Task DeviceUnhealthy_PersistsOfflineWithReason_PreservingLastUpdated()
+    {
+        var deviceId = Guid.NewGuid();
+        var stateRepo = Substitute.For<IDeviceStateRepository>();
+        var deviceRepo = Substitute.For<IDeviceRepository>();
+        var historyRepo = Substitute.For<IHistoryRepository>();
+        var persisted = new List<DeviceState>();
+        stateRepo.GetByDeviceIdAsync(deviceId).Returns((DeviceState?)null);
+        deviceRepo.GetByIdAsync(deviceId).Returns((DeviceConfiguration?)null);
+        stateRepo.UpsertAsync(Arg.Do<DeviceState>(s => persisted.Add(s))).Returns(Task.CompletedTask);
+        historyRepo.AddStateEntryAsync(Arg.Any<StateHistoryEntry>()).Returns(Task.CompletedTask);
+        ActorRegistry.For(Sys).Register<PluginRegistry>(CreateTestProbe());
+
+        var actor = Sys.ActorOf(
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            $"device-twin-unhealthy-{deviceId}");
+
+        actor.Tell(new DeviceStateUpdate(deviceId, "power", 42.0));
+        await Task.Delay(300);
+        var dataTimestamp = Assert.Single(persisted).LastUpdated;
+
+        actor.Tell(new DeviceUnhealthy(deviceId, "TV not answering"));
+        await Task.Delay(300);
+
+        Assert.Equal(2, persisted.Count);
+        var afterUnhealthy = persisted[1];
+        Assert.False(afterUnhealthy.Online);
+        Assert.Equal("TV not answering", afterUnhealthy.HealthReason);
+        Assert.Equal(dataTimestamp, afterUnhealthy.LastUpdated);
+        Assert.True(afterUnhealthy.States.ContainsKey("power"));
+    }
+
+    [Fact]
+    public async Task DeviceHealthy_PersistsOnlineAndClearsReason()
+    {
+        var deviceId = Guid.NewGuid();
+        var stateRepo = Substitute.For<IDeviceStateRepository>();
+        var deviceRepo = Substitute.For<IDeviceRepository>();
+        var historyRepo = Substitute.For<IHistoryRepository>();
+        stateRepo.GetByDeviceIdAsync(deviceId).Returns((DeviceState?)null);
+        deviceRepo.GetByIdAsync(deviceId).Returns((DeviceConfiguration?)null);
+        stateRepo.UpsertAsync(Arg.Any<DeviceState>()).Returns(Task.CompletedTask);
+        ActorRegistry.For(Sys).Register<PluginRegistry>(CreateTestProbe());
+
+        var actor = Sys.ActorOf(
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            $"device-twin-healthy-{deviceId}");
+
+        actor.Tell(new DeviceUnhealthy(deviceId, "gone"));
+        await Task.Delay(300);
+
+        actor.Tell(new DeviceHealthy(deviceId));
+        await Task.Delay(300);
+
+        await stateRepo.Received(1).UpsertAsync(Arg.Is<DeviceState>(s =>
+            s.Online == true && s.HealthReason == null));
+    }
+
+    [Fact]
+    public async Task StateUpdate_ClearsHealthReason()
+    {
+        var deviceId = Guid.NewGuid();
+        var stateRepo = Substitute.For<IDeviceStateRepository>();
+        var deviceRepo = Substitute.For<IDeviceRepository>();
+        var historyRepo = Substitute.For<IHistoryRepository>();
+        stateRepo.GetByDeviceIdAsync(deviceId).Returns((DeviceState?)null);
+        deviceRepo.GetByIdAsync(deviceId).Returns((DeviceConfiguration?)null);
+        stateRepo.UpsertAsync(Arg.Any<DeviceState>()).Returns(Task.CompletedTask);
+        historyRepo.AddStateEntryAsync(Arg.Any<StateHistoryEntry>()).Returns(Task.CompletedTask);
+        ActorRegistry.For(Sys).Register<PluginRegistry>(CreateTestProbe());
+
+        var actor = Sys.ActorOf(
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            $"device-twin-clear-{deviceId}");
+
+        actor.Tell(new DeviceUnhealthy(deviceId, "gone"));
+        await Task.Delay(300);
+
+        actor.Tell(new DeviceStateUpdate(deviceId, "power", 1.0));
+        await Task.Delay(300);
+
+        await stateRepo.Received(1).UpsertAsync(Arg.Is<DeviceState>(s =>
+            s.Online == true && s.HealthReason == null && s.States.ContainsKey("power")));
+    }
+
+    [Fact]
+    public async Task HealthTransitions_EmitDeviceHealthChanged()
+    {
+        var deviceId = Guid.NewGuid();
+        var stateRepo = Substitute.For<IDeviceStateRepository>();
+        var deviceRepo = Substitute.For<IDeviceRepository>();
+        var historyRepo = Substitute.For<IHistoryRepository>();
+        stateRepo.GetByDeviceIdAsync(deviceId).Returns((DeviceState?)null);
+        deviceRepo.GetByIdAsync(deviceId).Returns((DeviceConfiguration?)null);
+        stateRepo.UpsertAsync(Arg.Any<DeviceState>()).Returns(Task.CompletedTask);
+        ActorRegistry.For(Sys).Register<PluginRegistry>(CreateTestProbe());
+
+        var probe = CreateTestProbe();
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        mediator.Tell(new Subscribe("device-health-changes", probe.Ref), probe.Ref);
+        probe.ExpectMsg<SubscribeAck>();
+
+        var actor = Sys.ActorOf(
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            $"device-twin-events-{deviceId}");
+
+        actor.Tell(new DeviceUnhealthy(deviceId, "gone"));
+        var down = probe.ExpectMsg<DeviceHealthChanged>();
+        Assert.Equal(deviceId, down.DeviceId);
+        Assert.False(down.Online);
+        Assert.Equal("gone", down.Reason);
+
+        // Same report again: no duplicate event.
+        actor.Tell(new DeviceUnhealthy(deviceId, "gone"));
+        probe.ExpectNoMsg(TimeSpan.FromMilliseconds(300));
+
+        actor.Tell(new DeviceHealthy(deviceId));
+        var up = probe.ExpectMsg<DeviceHealthChanged>();
+        Assert.True(up.Online);
+        Assert.Null(up.Reason);
+
+        await Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// A health message that arrives while the Mongo load is still in flight must neither be lost
+    /// nor allow the stale loaded document to overwrite it: the twin stashes until the load lands.
+    /// </summary>
+    [Fact]
+    public async Task HealthMessage_ArrivingDuringLoad_IsAppliedAfterLoadedStateAndKeepsStates()
+    {
+        var deviceId = Guid.NewGuid();
+        var stateRepo = Substitute.For<IDeviceStateRepository>();
+        var deviceRepo = Substitute.For<IDeviceRepository>();
+        var historyRepo = Substitute.For<IHistoryRepository>();
+        var persisted = new List<DeviceState>();
+
+        // Persisted document says "offline" and carries real capability state + a real timestamp.
+        var storedTimestamp = new DateTime(2024, 5, 1, 10, 0, 0, DateTimeKind.Utc);
+        var stored = new DeviceState
+        {
+            DeviceId = deviceId,
+            States = new Dictionary<string, object> { ["power"] = 42.0 },
+            LastUpdated = storedTimestamp,
+            Online = false,
+            HealthReason = "MQTT broker disconnected",
+        };
+        // The load resolves late, so the DeviceHealthy below is guaranteed to reach the mailbox first.
+        stateRepo.GetByDeviceIdAsync(deviceId).Returns(async _ => { await Task.Delay(500); return (DeviceState?)stored; });
+        deviceRepo.GetByIdAsync(deviceId).Returns((DeviceConfiguration?)null);
+        stateRepo.UpsertAsync(Arg.Do<DeviceState>(s => persisted.Add(s))).Returns(Task.CompletedTask);
+        ActorRegistry.For(Sys).Register<PluginRegistry>(CreateTestProbe());
+
+        var actor = Sys.ActorOf(
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            $"device-twin-race-{deviceId}");
+
+        actor.Tell(new DeviceHealthy(deviceId));
+
+        await Task.Delay(1500);
+
+        // The flip is not lost (the loaded "offline" must not silently win) and the loaded
+        // states/timestamp are intact (no wipe from a persist that ran before the load).
+        var last = Assert.Single(persisted);
+        Assert.True(last.Online);
+        Assert.Null(last.HealthReason);
+        Assert.True(last.States.ContainsKey("power"));
+        Assert.Equal(storedTimestamp, last.LastUpdated);
+    }
+
     /// <summary>
     /// CONCERN: Distributed Pub/Sub delivery in a unit test requires the actor system to have
     /// joined a cluster (SubscribeAck is only sent once cluster membership is established).

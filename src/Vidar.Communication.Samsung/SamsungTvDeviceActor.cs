@@ -43,7 +43,10 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
     // before this setting existed have no "frameTv" in their stored settings, and FrameTVSupport
     // is in the poll response anyway. Learning it live avoids needing a re-onboard.
     private bool _frameTv;
-    private bool _reachable;
+    // Latched reachability, edge-triggered through ReportHealth: gates the capability announce
+    // (below) and drives DeviceHealthy/DeviceUnhealthy to the twin. Null = not observed yet, so
+    // the first observation always reports (a TV that's off the network at startup). See ReportHealth.
+    private bool? _reachable;
     private int _announcesSent;
 
     private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(15);
@@ -73,6 +76,8 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
     private sealed record ArtFrame(string Json);
     private sealed record VolumeObserved(int? Level);
     private sealed record MuteObserved(bool? Muted);
+    private sealed record CommandFailed(string What, string Reason);
+    private sealed record CommandRejected(string What, string Reason);
 
     public static Props Props(SamsungConfig cfg, Guid deviceId, TimeSpan? announceDelay = null) =>
         Akka.Actor.Props.Create(() => new SamsungTvDeviceActor(cfg, deviceId, announceDelay));
@@ -94,6 +99,12 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         {
             _remote = m.Client;
             SetOnline(true);
+            // A completed WS handshake is strong positive evidence the TV is reachable - accept it
+            // immediately rather than waiting for the next REST poll. A dropped/failed WS alone is
+            // NOT treated as the negative counterpart (see WsClosed/ConnectFailed below): some
+            // models close the remote socket in standby while REST keeps answering, so a WS failure
+            // there is expected, not unhealthy.
+            ReportHealth(true, null);
             _log.Info("Samsung TV {Name} connected ({Host})", _cfg.Name, _cfg.Host);
             if (_frameTv) Self.Tell(ConnectArt.Instance);
         });
@@ -130,7 +141,7 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         // for a TV we never reached would strip a Frame of its Art Mode toggle.
         Receive<AnnounceTick>(_ =>
         {
-            if (!_reachable) return;
+            if (_reachable != true) return;
             Context.Parent.Tell(new SamsungBridgeActor.SamsungCapabilitiesLearned(_cfg.DeviceId, _frameTv));
             if (++_announcesSent >= AnnounceAttempts) Timers.Cancel("announce");
         });
@@ -204,10 +215,28 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
             if (_frameTv && _art is null && _remote is not null)
                 Self.Tell(ConnectArt.Instance);
 
-            _reachable = m.Reachable;
+            // The authoritative unreachable signal: this REST poll runs every PollInterval
+            // regardless of WS state, so a TV that's genuinely off the network (not merely in
+            // standby with the remote socket dropped - REST keeps answering there on most models)
+            // is caught here within one poll interval. This is also where power previously went
+            // stale silently on a failed poll - reporting the transition closes that gap.
+            ReportHealth(m.Reachable, m.Reachable ? null : SamsungHealth.UnreachableReason(_cfg.Name, _cfg.Host));
 
             PublishPower();
         });
+
+        Receive<CommandFailed>(m =>
+        {
+            _log.Warning("Samsung TV {Name}: {What} failed ({Reason})", _cfg.Name, m.What, m.Reason);
+            ReportHealth(false, m.Reason);
+        });
+
+        // A command the TV answered but refused is NOT transport-level unreachability: the REST
+        // poll (the authoritative reachability signal) keeps running and decides that. Flipping the
+        // whole device to unreachable here produced a visible false alarm on models that reject
+        // UPnP writes while awake (Art Mode / busy renderer).
+        Receive<CommandRejected>(m =>
+            _log.Warning("Samsung TV {Name}: {What} rejected ({Reason})", _cfg.Name, m.What, m.Reason));
 
         Receive<DeviceCommand>(cmd =>
         {
@@ -235,8 +264,14 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
                     var ok = kind == SamsungFrameKind.SetVolume
                         ? await SamsungUpnp.SetVolumeAsync(host, n, http)
                         : await SamsungUpnp.SetMuteAsync(host, n != 0, http);
-                    // Re-read rather than assume the TV accepted the value.
-                    if (ok) self.Tell(PollTick.Instance);
+                    if (ok)
+                        // Re-read rather than assume the TV accepted the value.
+                        self.Tell(PollTick.Instance);
+                    else
+                        // Previously swallowed entirely. Surfaced now, but as a rejection, not as
+                        // unreachability - the REST poll owns that verdict.
+                        self.Tell(new CommandRejected($"{kind}",
+                            $"{kind} via UPnP rejected by {_cfg.Name} at {host}:9197"));
                 }, $"{frame.Kind} on {_cfg.Name}");
                 return;
             }
@@ -263,10 +298,12 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
                 var appId = frame.AppId!;
                 var host = _cfg.Host;
                 var http = _http;
+                var self = Self; // captured up front: Self must not be touched after an await
                 RunDetached(async () =>
                 {
                     if (!await SamsungRestClient.LaunchAppAsync(host, appId, http))
-                        _log.Warning("Samsung app {AppId} launch rejected by {Name}", appId, _cfg.Name);
+                        self.Tell(new CommandFailed("app launch",
+                            $"launch of {appId} rejected by {_cfg.Name} at {host}:8001"));
                 }, $"launch {appId} on {_cfg.Name}");
                 return;
             }
@@ -399,5 +436,18 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         _online = online;
         _mediator.Tell(new Publish("application-status",
             new ApplicationStatusUpdate($"samsung/{_cfg.DeviceId}", online ? "online" : "offline", 1)));
+    }
+
+    // Per-device health for the twin, edge-triggered off _reachable so a flapping poll doesn't
+    // spam DeviceUnhealthy/DeviceHealthy once per tick. This actor doesn't extend PluginActorBase
+    // (it's a per-device child, not the bridge), so it sends the raw twin messages directly - same
+    // way it already sends DeviceStateUpdate.
+    private void ReportHealth(bool reachable, string? reason)
+    {
+        if (SamsungHealth.ReportOn(_reachable, reachable) is not bool changed) return;
+        _reachable = changed;
+        _shardProxy?.Tell(changed
+            ? new DeviceHealthy(_deviceId)
+            : new DeviceUnhealthy(_deviceId, reason ?? SamsungHealth.UnreachableReason(_cfg.Name, _cfg.Host)));
     }
 }

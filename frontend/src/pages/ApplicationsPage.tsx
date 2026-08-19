@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { getApplications, getWebhookRoutes, saveApplication, dysonGetAccount, roborockGetAccount, dreoGetAccount, loxoneGetAccount, oauthAuthorize, rescanDevices } from '../api/client';
+import { subscribePluginHealth } from '../api/sse';
+import { useCoalescedReload } from '../utils/coalesce';
 import type { Application, WebhookRoute } from '../types';
 import { DysonOnboardingWizard } from './DysonOnboardingPage';
 import { RoborockOnboardingWizard } from './RoborockOnboardingPage';
@@ -158,9 +160,14 @@ const APP_DEFS: AppDef[] = [
 function statusColor(status: Application['status']): string {
   switch (status) {
     case 'running': return 'var(--accent-green)';
+    case 'starting': return 'var(--accent-blue)';
+    case 'degraded': return 'var(--accent-primary)';
     case 'stopped': return 'var(--text-muted)';
     case 'error': return 'var(--accent-red)';
+    case 'unreachable': return 'var(--accent-red)';
     case 'unconfigured': return 'var(--text-muted)';
+    case 'awaiting_auth': return 'var(--accent-primary)';
+    default: return 'var(--text-muted)';
   }
 }
 
@@ -874,7 +881,7 @@ export function ApplicationsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
       const [appsData, routesData] = await Promise.all([
         getApplications(),
@@ -887,11 +894,17 @@ export function ApplicationsPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
+
+  const scheduleReload = useCoalescedReload(load);
 
   useEffect(() => {
     load();
-  }, []);
+    // Live status: a watchdog outage can emit plugin-health events every couple of seconds
+    // during its first minute — coalesce bursts into a single in-flight reload.
+    const unsub = subscribePluginHealth(() => scheduleReload());
+    return unsub;
+  }, [load, scheduleReload]);
 
   if (loading) {
     return (

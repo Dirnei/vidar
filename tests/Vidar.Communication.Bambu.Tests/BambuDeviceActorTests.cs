@@ -5,6 +5,7 @@ using Akka.Hosting;
 using Akka.TestKit.Xunit2;
 using Vidar.Communication.Bambu;
 using Vidar.Core.Messages;
+using Vidar.Core.Sharding;
 
 namespace Vidar.Communication.Bambu.Tests;
 

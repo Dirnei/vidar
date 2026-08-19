@@ -13,4 +13,8 @@ public sealed record DeviceResponse(
     bool? Online,
     Dictionary<string, string>? Settings,
     Guid? GroupId,
-    string? GroupName);
+    string? GroupName,
+    // Effective health joined at read time with the owning plugin's health (worst wins).
+    string Health = "online",
+    string? HealthReason = null,
+    DateTime? LastUpdated = null);

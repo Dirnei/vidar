@@ -26,7 +26,7 @@ public sealed class SseController : ControllerBase
         Response.Headers.CacheControl = "no-cache";
         Response.Headers.Connection = "keep-alive";
 
-        var channel = Channel.CreateBounded<DeviceStateChanged>(100);
+        var channel = Channel.CreateBounded<object>(100);
         var manager = _sseManager.ActorRef;
         manager.Tell(new RegisterSseClient(channel));
 
@@ -34,14 +34,31 @@ public sealed class SseController : ControllerBase
         {
             await foreach (var msg in channel.Reader.ReadAllAsync(cancellationToken))
             {
-                var data = JsonSerializer.Serialize(new
+                var (eventName, data) = msg switch
                 {
-                    deviceId = msg.DeviceId,
-                    capability = msg.CapabilityKey,
-                    value = msg.Value,
-                    timestamp = msg.Timestamp
-                });
-                await Response.WriteAsync($"event: deviceStateChanged\ndata: {data}\n\n", cancellationToken);
+                    DeviceStateChanged s => ("deviceStateChanged", JsonSerializer.Serialize(new
+                    {
+                        deviceId = s.DeviceId,
+                        capability = s.CapabilityKey,
+                        value = s.Value,
+                        timestamp = s.Timestamp
+                    })),
+                    PluginHealthChanged p => ("pluginHealthChanged", JsonSerializer.Serialize(new
+                    {
+                        pluginId = p.PluginId,
+                        status = p.Status,
+                        reason = p.Reason
+                    })),
+                    DeviceHealthChanged d => ("deviceHealthChanged", JsonSerializer.Serialize(new
+                    {
+                        deviceId = d.DeviceId,
+                        online = d.Online,
+                        reason = d.Reason
+                    })),
+                    _ => (null, null)
+                };
+                if (eventName is null) continue;
+                await Response.WriteAsync($"event: {eventName}\ndata: {data}\n\n", cancellationToken);
                 await Response.Body.FlushAsync(cancellationToken);
             }
         }

@@ -48,6 +48,14 @@ public sealed class PluginActorBaseTests : TestKit
             {
                 ReportState(msg.DeviceId, "switch", true);
             });
+
+            Receive<DoPublishStatus>(msg => PublishStatus(msg.Status, msg.DeviceCount, msg.Error));
+            Receive<DoReportUnhealthy>(msg => ReportPluginUnhealthy(msg.Reason));
+            Receive<DoReportHealthy>(_ => ReportPluginHealthy());
+            Receive<DoExpectData>(msg => ExpectDataEvery(msg.Interval));
+            Receive<DoDataReceived>(_ => DataReceived());
+            Receive<DoReportDeviceUnhealthy>(msg => ReportDeviceUnhealthy(msg.DeviceId, msg.Reason));
+            Receive<DoReportDeviceHealthy>(msg => ReportDeviceHealthy(msg.DeviceId));
         }
 
         protected override void OnDeviceRegistered(Guid deviceId, string nativeId, RegisterDeviceForPolling registration)
@@ -65,6 +73,13 @@ public sealed class PluginActorBaseTests : TestKit
 
         public sealed record DoDiscover;
         public sealed record DoReport(Guid DeviceId);
+        public sealed record DoPublishStatus(string Status, int DeviceCount, string? Error = null);
+        public sealed record DoReportUnhealthy(string Reason);
+        public sealed record DoReportHealthy;
+        public sealed record DoExpectData(TimeSpan Interval);
+        public sealed record DoDataReceived;
+        public sealed record DoReportDeviceUnhealthy(Guid DeviceId, string Reason);
+        public sealed record DoReportDeviceHealthy(Guid DeviceId);
     }
 
     private void RegisterProbes(TestProbe pluginRegistry, TestProbe shardProxy)
@@ -109,6 +124,161 @@ public sealed class PluginActorBaseTests : TestKit
         plugin.Tell(new TestPlugin.DoReport(deviceId));
         var update = shardProxy.ExpectMsg<DeviceStateUpdate>();
         Assert.Equal(deviceId, update.DeviceId);
+    }
+
+    private TestProbe SubscribeToApplicationStatus()
+    {
+        var probe = CreateTestProbe();
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        mediator.Tell(new Subscribe("application-status", probe), probe);
+        probe.ExpectMsg<SubscribeAck>();
+        return probe;
+    }
+
+    [Fact]
+    public void ReportPluginUnhealthy_PublishesErrorPreservingDeviceCount()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+        var statusProbe = SubscribeToApplicationStatus();
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new TestPlugin.DoPublishStatus("running", 5));
+        statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "running" && m.DeviceCount == 5);
+
+        plugin.Tell(new TestPlugin.DoReportUnhealthy("connection refused"));
+
+        var update = statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "error");
+        Assert.Equal("connection refused", update.ErrorMessage);
+        Assert.Equal(5, update.DeviceCount);
+    }
+
+    [Fact]
+    public void ReportPluginHealthy_PublishesRunningAndClearsError()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+        var statusProbe = SubscribeToApplicationStatus();
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new TestPlugin.DoPublishStatus("running", 3));
+        plugin.Tell(new TestPlugin.DoReportUnhealthy("boom"));
+        statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "error");
+
+        plugin.Tell(new TestPlugin.DoReportHealthy());
+
+        var update = statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "running");
+        Assert.Null(update.ErrorMessage);
+        Assert.Equal(3, update.DeviceCount);
+    }
+
+    [Fact]
+    public void Watchdog_NoData_FlipsToErrorWithReason()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+        var statusProbe = SubscribeToApplicationStatus();
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new TestPlugin.DoPublishStatus("running", 2));
+        plugin.Tell(new TestPlugin.DoExpectData(TimeSpan.FromMilliseconds(100)));
+
+        var update = statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "error");
+        Assert.Contains("no data received", update.ErrorMessage);
+        Assert.Equal(2, update.DeviceCount);
+    }
+
+    // While tripped, the announced reason must stay fresh WITHOUT one cluster-wide publish per
+    // check: a 2 s polling interval otherwise means a publish every 2 s for as long as the outage
+    // lasts. Republish only when the coarse elapsed text actually changes.
+    [Fact]
+    public void Watchdog_WhileTripped_DoesNotRepublishUnchangedElapsedText()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+        var statusProbe = SubscribeToApplicationStatus();
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new TestPlugin.DoPublishStatus("running", 2));
+        plugin.Tell(new TestPlugin.DoExpectData(TimeSpan.FromMilliseconds(100)));
+
+        // Trips after 3x100 ms; the coarse text is still "0s" for the checks that follow.
+        statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "error");
+        statusProbe.ExpectNoMsg(TimeSpan.FromMilliseconds(300));
+    }
+
+    [Fact]
+    public void Watchdog_DataResumes_RecoversToRunning()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+        var statusProbe = SubscribeToApplicationStatus();
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new TestPlugin.DoPublishStatus("running", 1));
+        plugin.Tell(new TestPlugin.DoExpectData(TimeSpan.FromMilliseconds(100)));
+        statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "error");
+
+        plugin.Tell(new TestPlugin.DoReport(Guid.NewGuid()));
+
+        var update = statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "running");
+        Assert.Null(update.ErrorMessage);
+    }
+
+    [Fact]
+    public void Watchdog_Recovery_RestoresLastExplicitStatus()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+        var statusProbe = SubscribeToApplicationStatus();
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new TestPlugin.DoPublishStatus("degraded", 4, "partial outage"));
+        plugin.Tell(new TestPlugin.DoExpectData(TimeSpan.FromMilliseconds(100)));
+        statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "error");
+
+        plugin.Tell(new TestPlugin.DoDataReceived());
+
+        var update = statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "degraded");
+        Assert.Equal("partial outage", update.ErrorMessage);
+        Assert.Equal(4, update.DeviceCount);
+    }
+
+    [Fact]
+    public void ReportDeviceUnhealthy_SendsDeviceUnhealthyToShardProxy()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        var deviceId = Guid.NewGuid();
+        plugin.Tell(new TestPlugin.DoReportDeviceUnhealthy(deviceId, "TV not answering"));
+
+        var msg = shardProxy.ExpectMsg<DeviceUnhealthy>();
+        Assert.Equal(deviceId, msg.DeviceId);
+        Assert.Equal("TV not answering", msg.Reason);
+    }
+
+    [Fact]
+    public void ReportDeviceHealthy_SendsDeviceHealthyToShardProxy()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        var deviceId = Guid.NewGuid();
+        plugin.Tell(new TestPlugin.DoReportDeviceHealthy(deviceId));
+
+        var msg = shardProxy.ExpectMsg<DeviceHealthy>();
+        Assert.Equal(deviceId, msg.DeviceId);
     }
 
     [Fact]

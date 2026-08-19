@@ -62,7 +62,12 @@ public sealed class DysonDeviceActor : ReceiveActor, IWithTimers
         ReceiveAsync<ConnectToBroker>(_ => ConnectAsync());
 
         Receive<ScheduleReconnect>(_ =>
-            Timers.StartSingleTimer("reconnect", ConnectToBroker.Instance, ReconnectDelay));
+        {
+            // The broker connection we were relying on just dropped (MQTTnet's DisconnectedAsync
+            // fired) — device-health contract: no live topic means no live data for this device.
+            SetTransport(DysonTransport.Offline);
+            Timers.StartSingleTimer("reconnect", ConnectToBroker.Instance, ReconnectDelay);
+        });
 
         Receive<DeviceCommand>(cmd =>
         {
@@ -132,7 +137,7 @@ public sealed class DysonDeviceActor : ReceiveActor, IWithTimers
             if (result.ResultCode != MqttClientConnectResultCode.Success)
             {
                 _log.Warning("Dyson broker connect for {Serial}: {Code}", _cred.Serial, result.ResultCode);
-                SetTransport(DysonTransport.Offline);
+                SetTransport(DysonTransport.Offline, $"MQTT broker disconnected: connect failed ({result.ResultCode})");
                 Timers.StartSingleTimer("reconnect", ConnectToBroker.Instance, ReconnectDelay);
                 return;
             }
@@ -149,7 +154,7 @@ public sealed class DysonDeviceActor : ReceiveActor, IWithTimers
         catch (Exception ex)
         {
             _log.Error(ex, "Failed to connect Dyson {Serial} to broker", _cred.Serial);
-            SetTransport(DysonTransport.Offline);
+            SetTransport(DysonTransport.Offline, $"MQTT broker disconnected: {ex.Message}");
             Timers.StartSingleTimer("reconnect", ConnectToBroker.Instance, ReconnectDelay);
         }
     }
@@ -200,7 +205,7 @@ public sealed class DysonDeviceActor : ReceiveActor, IWithTimers
             .Run(materializer);
     }
 
-    private void SetTransport(DysonTransport transport)
+    private void SetTransport(DysonTransport transport, string offlineReason = "MQTT broker disconnected")
     {
         if (_transport == transport) return;
         _transport = transport;
@@ -215,5 +220,12 @@ public sealed class DysonDeviceActor : ReceiveActor, IWithTimers
         _log.Info("Device {Serial} transport changed to {Status}", _cred.Serial, status);
         _mediator.Tell(new Publish("application-status",
             new ApplicationStatusUpdate($"dyson/{_cred.Serial}", status, 1)));
+
+        // Device-health contract (Task 4.3): Local means we're consuming the sidecar's state
+        // topic on the local broker; anything else means no live data can reach this device.
+        if (transport == DysonTransport.Local)
+            _shardProxy.Tell(new DeviceHealthy(_deviceId));
+        else
+            _shardProxy.Tell(new DeviceUnhealthy(_deviceId, offlineReason));
     }
 }

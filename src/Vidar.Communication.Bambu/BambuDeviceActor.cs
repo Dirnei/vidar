@@ -32,15 +32,19 @@ public sealed class BambuDeviceActor : ReceiveActor, IWithTimers
     private Channel<string>? _inbound;
     private byte[]? _latestJpeg;
     private string? _lastState;
-    private bool _online;
+    // null = never evaluated yet, so the first connect attempt (success or failure) always
+    // reports a health transition instead of being swallowed by the "no change" guard below.
+    private bool? _online;
     private bool _captureInFlight;
 
     // Fixed backoff for reconnecting to the printer's local broker (no cloud rate limits here).
     private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan SnapshotTimeout = TimeSpan.FromSeconds(15);
 
-    private sealed class Connect { public static readonly Connect Instance = new(); }
-    private sealed class Reconnect { public static readonly Reconnect Instance = new(); }
+    // Internal (rather than private) so tests can re-trigger a connect attempt directly,
+    // proving the edge-triggered dedup on repeated failures without waiting out ReconnectDelay.
+    internal sealed class Connect { public static readonly Connect Instance = new(); }
+    private sealed record MqttDisconnected(string Reason);
     private sealed record AutoSnapshot;
     private sealed record SnapshotCaptured(byte[]? Jpeg, string? Error);
     private sealed record SnapshotForRequest(byte[]? Jpeg, string? Error, IActorRef ReplyTo);
@@ -62,8 +66,14 @@ public sealed class BambuDeviceActor : ReceiveActor, IWithTimers
         _mediator = DistributedPubSub.Get(Context.System).Mediator;
 
         ReceiveAsync<Connect>(_ => ConnectAsync());
-        Receive<Reconnect>(_ =>
-            Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay));
+        Receive<MqttDisconnected>(m =>
+        {
+            // The connection was up and dropped out from under us (broker restart, wifi blip,
+            // printer power-cycle): edge-triggered by SetOnline, so this only reports once per
+            // episode even though the MQTT client's own retry keeps firing DisconnectedAsync.
+            SetOnline(false, $"printer MQTT disconnected: {m.Reason}");
+            Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay);
+        });
 
         Receive<DeviceCommand>(cmd =>
         {
@@ -180,9 +190,10 @@ public sealed class BambuDeviceActor : ReceiveActor, IWithTimers
                 return Task.CompletedTask;
             };
             var self = Self;
-            _mqttClient.DisconnectedAsync += _ =>
+            _mqttClient.DisconnectedAsync += e =>
             {
-                self.Tell(Reconnect.Instance);
+                var reason = e.Exception?.Message ?? e.ReasonString ?? e.Reason.ToString();
+                self.Tell(new MqttDisconnected(reason));
                 return Task.CompletedTask;
             };
 
@@ -190,7 +201,7 @@ public sealed class BambuDeviceActor : ReceiveActor, IWithTimers
             if (result.ResultCode != MqttClientConnectResultCode.Success)
             {
                 _log.Warning("Bambu {Serial} broker connect: {Code}", _cfg.Serial, result.ResultCode);
-                SetOnline(false);
+                SetOnline(false, $"cannot connect: {result.ResultCode}");
                 Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay);
                 return;
             }
@@ -205,7 +216,7 @@ public sealed class BambuDeviceActor : ReceiveActor, IWithTimers
         catch (Exception ex)
         {
             _log.Error(ex, "Bambu {Serial} connect failed", _cfg.Serial);
-            SetOnline(false);
+            SetOnline(false, $"cannot connect: {ex.Message}");
             Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay);
         }
     }
@@ -241,11 +252,16 @@ public sealed class BambuDeviceActor : ReceiveActor, IWithTimers
 
     private static bool IsTerminal(string s) => s is "FINISH" or "FAILED" or "PAUSE";
 
-    private void SetOnline(bool online)
+    private void SetOnline(bool online, string? reason = null)
     {
         if (_online == online) return;
         _online = online;
         _mediator.Tell(new Publish("application-status",
             new ApplicationStatusUpdate($"bambu/{_cfg.Serial}", online ? "online" : "offline", 1)));
+
+        // Per-device health on the twin: edge-triggered by the guard above, same as the
+        // application-status publish, so repeated reconnect attempts don't spam the twin.
+        if (online) _shardProxy?.Tell(new DeviceHealthy(_deviceId));
+        else _shardProxy?.Tell(new DeviceUnhealthy(_deviceId, reason ?? "printer MQTT disconnected"));
     }
 }

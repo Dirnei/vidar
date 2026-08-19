@@ -47,6 +47,10 @@ public sealed class LoxoneMiniserverActor : ReceiveActor, IWithTimers
     private Channel<MqttMessage>? _inbound;
     private Channel<DeviceCommand>? _outbound;
 
+    // Last broker reachability reported to the bridge. Null = not observed yet, so the first
+    // observation always fires — a broker that is already down at startup has to be reported.
+    private bool? _brokerOnline;
+
     private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(15);
 
     private sealed record MqttMessage(string Topic, string Payload);
@@ -73,7 +77,14 @@ public sealed class LoxoneMiniserverActor : ReceiveActor, IWithTimers
         ReceiveAsync<Connect>(_ => ConnectAsync());
 
         Receive<ScheduleReconnect>(_ =>
-            Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay));
+        {
+            // The broker connection we were relying on just dropped (MQTTnet's DisconnectedAsync
+            // fired) — device-health contract: no live topic means no live data for every control
+            // this Miniserver owns.
+            ReportKnownControlsUnhealthy("MQTT broker disconnected");
+            ReportTransport(false, "MQTT broker disconnected");
+            Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay);
+        });
 
         // Parsed inbound MQTT messages are handled on the actor thread (mutating _controls must be
         // single-threaded). Receive handlers MUST be registered during construction, so it lives
@@ -150,6 +161,9 @@ public sealed class LoxoneMiniserverActor : ReceiveActor, IWithTimers
             var result = await _mqttClient.ConnectAsync(options, CancellationToken.None);
             if (result.ResultCode != MqttClientConnectResultCode.Success)
             {
+                var reason = $"MQTT broker disconnected: connect failed ({result.ResultCode})";
+                ReportKnownControlsUnhealthy(reason);
+                ReportTransport(false, reason);
                 Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay);
                 return;
             }
@@ -159,6 +173,8 @@ public sealed class LoxoneMiniserverActor : ReceiveActor, IWithTimers
 
             StartInboundStream();
             StartOutboundStream();
+            ReportKnownControlsHealthy();
+            ReportTransport(true, null);
             _mediator.Tell(new Publish("application-status",
                 new ApplicationStatusUpdate($"loxone/{_ms.Serial}", "local", 0)));
             _log.Info("Loxone {Serial} consuming {Topic}", _ms.Serial, _stateWildcard);
@@ -166,6 +182,9 @@ public sealed class LoxoneMiniserverActor : ReceiveActor, IWithTimers
         catch (Exception ex)
         {
             _log.Error(ex, "Loxone {Serial} broker connect failed", _ms.Serial);
+            var reason = $"MQTT broker disconnected: {ex.Message}";
+            ReportKnownControlsUnhealthy(reason);
+            ReportTransport(false, reason);
             Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay);
         }
     }
@@ -239,6 +258,34 @@ public sealed class LoxoneMiniserverActor : ReceiveActor, IWithTimers
     {
         foreach (var (key, value) in LoxoneStateMapper.MapState(controlType, payload))
             _shardProxy.Tell(new DeviceStateUpdate(deviceId, key, value));
+    }
+
+    // One broker connection carries every control this Miniserver owns, so a connection loss/
+    // recovery is reported for all controls with a resolved DeviceId (unresolved ones — Guid.Empty,
+    // still waiting on the bridge's ControlIds reply — have no twin to report against yet).
+    private void ReportKnownControlsUnhealthy(string reason)
+    {
+        foreach (var (deviceId, _) in _controls.Values)
+            if (deviceId != Guid.Empty)
+                _shardProxy.Tell(new DeviceUnhealthy(deviceId, reason));
+    }
+
+    // Per-control health above covers only controls a structure already named; this tells the
+    // bridge whether the broker itself is reachable, which is what plugin-level health needs on a
+    // cold start (no structure yet => no controls => nothing else would ever be reported).
+    // Edge-triggered so a reconnect loop doesn't spam the bridge.
+    private void ReportTransport(bool online, string? reason)
+    {
+        if (_brokerOnline == online) return;
+        _brokerOnline = online;
+        _bridge.Tell(new LoxoneTransportChanged(_ms.Serial, online, reason));
+    }
+
+    private void ReportKnownControlsHealthy()
+    {
+        foreach (var (deviceId, _) in _controls.Values)
+            if (deviceId != Guid.Empty)
+                _shardProxy.Tell(new DeviceHealthy(deviceId));
     }
 
     private void StartOutboundStream()

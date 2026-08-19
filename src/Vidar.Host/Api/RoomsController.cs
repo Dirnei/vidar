@@ -1,5 +1,7 @@
+using Akka.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Vidar.Core.Model;
+using Vidar.Host.Actors;
 using Vidar.Host.Api.Dto;
 using Vidar.Host.Persistence;
 
@@ -13,13 +15,18 @@ public sealed class RoomsController : ControllerBase
     private readonly IDeviceRepository _deviceRepo;
     private readonly IDeviceStateRepository _stateRepo;
     private readonly IGroupRepository _groupRepo;
+    private readonly IRequiredActor<ApplicationStatusActor> _statusActorProvider;
+    private readonly ILogger<RoomsController> _logger;
 
-    public RoomsController(IRoomRepository roomRepo, IDeviceRepository deviceRepo, IDeviceStateRepository stateRepo, IGroupRepository groupRepo)
+    public RoomsController(IRoomRepository roomRepo, IDeviceRepository deviceRepo, IDeviceStateRepository stateRepo, IGroupRepository groupRepo,
+        IRequiredActor<ApplicationStatusActor> statusActorProvider, ILogger<RoomsController> logger)
     {
         _roomRepo = roomRepo;
         _deviceRepo = deviceRepo;
         _stateRepo = stateRepo;
         _groupRepo = groupRepo;
+        _statusActorProvider = statusActorProvider;
+        _logger = logger;
     }
 
     [HttpGet]
@@ -74,12 +81,16 @@ public sealed class RoomsController : ControllerBase
         var groupedDeviceIds = groups.SelectMany(g => g.DeviceIds).ToHashSet();
         devices = devices.Where(d => !groupedDeviceIds.Contains(d.Id)).ToList();
         var states = await _stateRepo.GetAllAsync();
+        var pluginStatuses = await PluginStatusLookup.FetchAsync(_statusActorProvider, _logger);
         var stateMap = states.ToDictionary(s => s.DeviceId);
         var response = devices.Select(d =>
         {
             stateMap.TryGetValue(d.Id, out var state);
             var stateDict = state?.States;
-            return new DeviceResponse(d.Id, d.Name, d.RoomId, room.Name, d.CommunicationType, d.Capabilities, stateDict, state?.Online, d.Settings, null, null);
+            pluginStatuses.TryGetValue(d.CommunicationType, out var pluginStatus);
+            var (health, healthReason) = DeviceHealthJoin.Effective(state?.Online, state?.HealthReason, pluginStatus);
+            return new DeviceResponse(d.Id, d.Name, d.RoomId, room.Name, d.CommunicationType, d.Capabilities, stateDict, state?.Online, d.Settings, null, null,
+                health, healthReason, state?.LastUpdated);
         }).ToList();
         return Ok(response);
     }

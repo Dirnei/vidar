@@ -62,7 +62,13 @@ public sealed class DreoDeviceActor : ReceiveActor, IWithTimers
         ReceiveAsync<ConnectToBroker>(_ => ConnectAsync());
 
         Receive<ScheduleReconnect>(_ =>
-            Timers.StartSingleTimer("reconnect", ConnectToBroker.Instance, ReconnectDelay));
+        {
+            // Fires from MqttClient.DisconnectedAsync (broker connection lost, incl. unexpected
+            // drops mid-session) — report it immediately rather than waiting for the next failed
+            // reconnect attempt to notice.
+            SetTransport(DreoTransport.Offline, "MQTT broker connection lost");
+            Timers.StartSingleTimer("reconnect", ConnectToBroker.Instance, ReconnectDelay);
+        });
 
         Receive<DeviceCommand>(cmd =>
         {
@@ -132,7 +138,7 @@ public sealed class DreoDeviceActor : ReceiveActor, IWithTimers
             if (result.ResultCode != MqttClientConnectResultCode.Success)
             {
                 _log.Warning("Dreo broker connect for {Serial}: {Code}", _cred.Serial, result.ResultCode);
-                SetTransport(DreoTransport.Offline);
+                SetTransport(DreoTransport.Offline, $"MQTT broker connect failed: {result.ResultCode}");
                 Timers.StartSingleTimer("reconnect", ConnectToBroker.Instance, ReconnectDelay);
                 return;
             }
@@ -149,7 +155,7 @@ public sealed class DreoDeviceActor : ReceiveActor, IWithTimers
         catch (Exception ex)
         {
             _log.Error(ex, "Failed to connect Dreo {Serial} to broker", _cred.Serial);
-            SetTransport(DreoTransport.Offline);
+            SetTransport(DreoTransport.Offline, $"MQTT broker connect error: {ex.Message}");
             Timers.StartSingleTimer("reconnect", ConnectToBroker.Instance, ReconnectDelay);
         }
     }
@@ -199,7 +205,7 @@ public sealed class DreoDeviceActor : ReceiveActor, IWithTimers
             .Run(materializer);
     }
 
-    private void SetTransport(DreoTransport transport)
+    private void SetTransport(DreoTransport transport, string? reason = null)
     {
         if (_transport == transport) return;
         _transport = transport;
@@ -211,5 +217,11 @@ public sealed class DreoDeviceActor : ReceiveActor, IWithTimers
         _log.Info("Device {Serial} transport changed to {Status}", _cred.Serial, status);
         _mediator.Tell(new Publish("application-status",
             new ApplicationStatusUpdate($"dreo/{_cred.Serial}", status, 1)));
+
+        // Tell the parent bridge (a PluginActorBase) so it can aggregate per-device broker
+        // connectivity into plugin-level health — this actor never calls ReportState itself
+        // (it hands DeviceStateUpdate straight to the shard proxy), so the bridge has no other
+        // way to learn its transport actually died.
+        Context.Parent.Tell(new DreoDeviceTransportChanged(_cred.Serial, transport, reason));
     }
 }

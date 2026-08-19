@@ -1,5 +1,6 @@
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink } from 'react-router-dom';
 import { useExpertMode } from './ExpertMode';
+import { useHealth } from '../health/HealthContext';
 
 const navItems = [
   { to: '/', label: 'Rooms', icon: '◻', end: true },
@@ -10,11 +11,36 @@ const navItems = [
   { to: '/threshold-rules', label: 'Thresholds', icon: '⏛', end: true },
 ];
 
+function UnreachableChip() {
+  const { unreachableDevices } = useHealth();
+  const count = unreachableDevices.length;
+  if (count === 0) return null;
+  return (
+    <Link
+      to="/devices?status=Unreachable"
+      title={unreachableDevices.map((d) => `${d.name}${d.reason ? ` — ${d.reason}` : ''}`).join('\n')}
+      style={{
+        display: 'flex', alignItems: 'center', gap: 8,
+        margin: '0 14px 10px', padding: '7px 12px',
+        borderRadius: 'var(--radius-sm)',
+        background: 'var(--accent-red-dim)',
+        border: '1px solid rgba(252, 165, 165, 0.25)',
+        color: 'var(--accent-red)',
+        fontSize: 12, fontWeight: 600, textDecoration: 'none',
+      }}
+    >
+      <span aria-hidden style={{ fontSize: 13 }}>⚠</span>
+      {count} device{count === 1 ? '' : 's'} unreachable
+    </Link>
+  );
+}
+
 export function SideNav() {
   const { expert, toggle } = useExpertMode();
   return (
     <aside className="sidebar">
       <div className="sidebar-logo">vidar</div>
+      <UnreachableChip />
       <nav className="sidebar-nav">
         {navItems.map(({ to, label, icon, end }) => (
           <NavLink

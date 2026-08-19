@@ -47,6 +47,10 @@ export interface Device {
   settings?: Record<string, string>;
   groupId?: string;
   groupName?: string;
+  // Effective health joined server-side with the owning integration's health (worst wins).
+  health?: 'online' | 'unreachable';
+  healthReason?: string | null;
+  lastUpdated?: string | null;
 }
 
 export interface DeviceGroup {
@@ -98,7 +102,7 @@ export interface Application {
   name: string;
   type: 'provider' | 'consumer';
   enabled: boolean;
-  status: 'running' | 'stopped' | 'error' | 'unconfigured';
+  status: 'starting' | 'running' | 'degraded' | 'error' | 'stopped' | 'unreachable' | 'unconfigured' | 'awaiting_auth';
   deviceCount: number;
   settings: Record<string, string>;
   errorMessage: string | null;
