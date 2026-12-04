@@ -21,6 +21,24 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
 {
     protected override string PluginId => "homeconnect";
 
+    // How this integration presents itself (see PluginManifest). Lists are built with
+    // `new List<T> { ... }` on purpose: never a collection expression in a cluster message.
+    public static readonly PluginManifest ManifestDefinition = new(
+        "Home Connect",
+        "\U0001F3E0",
+        "Bosch/Siemens home appliances via Home Connect cloud API.",
+        new List<PluginField>
+        {
+            new("clientId", "Client ID", Placeholder: "Home Connect developer client ID"),
+            new("clientSecret", "Client Secret", PluginFieldType.Password, Placeholder: "Home Connect client secret"),
+            new("oauthAuthorizeEndpoint", "Authorize Endpoint", Placeholder: "https://api.home-connect.com/security/oauth/authorize", DefaultValue: "https://api.home-connect.com/security/oauth/authorize"),
+            new("oauthTokenEndpoint", "Token Endpoint", Placeholder: "https://api.home-connect.com/security/oauth/token", DefaultValue: "https://api.home-connect.com/security/oauth/token"),
+            new("oauthScopes", "Scopes", Placeholder: "IdentifyAppliance Monitor Settings Control", DefaultValue: "IdentifyAppliance Monitor Settings Control"),
+        },
+        new List<PluginAction>());
+
+    protected override PluginManifest Manifest => ManifestDefinition;
+
     private readonly IActorRef _webhookRegistry;
 
     private readonly Dictionary<string, Guid> _haIdToDeviceId = new();

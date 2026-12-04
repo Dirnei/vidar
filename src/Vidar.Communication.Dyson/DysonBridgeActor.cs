@@ -11,6 +11,17 @@ public sealed class DysonBridgeActor : PluginActorBase
 {
     protected override string PluginId => "dyson";
 
+    // How this integration presents itself (see PluginManifest). Lists are built with
+    // `new List<T> { ... }` on purpose: never a collection expression in a cluster message.
+    public static readonly PluginManifest ManifestDefinition = new(
+        "Dyson",
+        "\U0001F300",
+        "Dyson Connected devices via Dyson cloud account. Use the Connect wizard to authenticate and add your fans and purifiers.",
+        new List<PluginField>(),
+        new List<PluginAction>());
+
+    protected override PluginManifest Manifest => ManifestDefinition;
+
     public static Akka.Actor.Props Props(string brokerHost, int brokerPort, string baseTopic) =>
         Akka.Actor.Props.Create(() => new DysonBridgeActor(brokerHost, brokerPort, baseTopic));
 

@@ -22,6 +22,27 @@ public sealed class SpotifyBridgeActor : PluginActorBase
 {
     protected override string PluginId => "spotify";
 
+    // How this integration presents itself (see PluginManifest). Lists are built with
+    // `new List<T> { ... }` on purpose: never a collection expression in a cluster message.
+    public static readonly PluginManifest ManifestDefinition = new(
+        "Spotify",
+        "\U0001F3B5",
+        "Control Spotify playback and route it to any Spotify Connect device (speakers, Echo, a Loxone audio device, …). Register a Spotify Developer app, enter its credentials, then Authorize. Requires Spotify Premium.",
+        new List<PluginField>
+        {
+            new("clientId", "Client ID", Placeholder: "Spotify app client ID"),
+            new("clientSecret", "Client Secret", PluginFieldType.Password, Placeholder: "Spotify app client secret"),
+            new("oauthScopes", "Scopes", Placeholder: "user-read-playback-state user-modify-playback-state user-read-currently-playing", DefaultValue: "user-read-playback-state user-modify-playback-state user-read-currently-playing"),
+        },
+        new List<PluginAction>
+        {
+            new("rescan", "Rescan devices", PluginActionKind.General,
+                new List<PluginField>(),
+                "Ask Spotify for currently-available devices and add new ones to Setup"),
+        });
+
+    protected override PluginManifest Manifest => ManifestDefinition;
+
     private const string ApiBase = "https://api.spotify.com/v1";
     // The central "control-from-one-place + device picker" device, alongside the per-speaker devices.
     private const string PlayerNativeId = "player";
@@ -68,9 +89,6 @@ public sealed class SpotifyBridgeActor : PluginActorBase
         Receive<VolumesLoaded>(m => _volumes = m.Volumes);
         Receive<DevicesFetched>(OnDevicesFetched);
         Receive<FetchFailed>(m => ReportFailure(m.Error));
-        // "Rescan devices" button (host → plugin): one-shot fetch so newly-available Connect devices
-        // surface into discovery. No background polling.
-        Receive<RescanDevices>(_ => { if (IsEnabled) Self.Tell(RefreshNow.Instance); });
         Receive<VolumeChanged>(m => { _volumes[m.NativeId] = m.Volume; _ = PersistVolumesAsync(); });
 
         Receive<OAuthCallbackReceived>(OnOAuthCallback);
@@ -91,6 +109,28 @@ public sealed class SpotifyBridgeActor : PluginActorBase
             Log.Error("Spotify token exchange failed: {Error}", m.Error);
             ReportFailure(m.Error);
         });
+    }
+
+    // "rescan" (the card's "Rescan devices" button): one-shot fetch so newly-available Connect
+    // devices surface into discovery. No background polling. The fetch itself is asynchronous; a
+    // failure shows up as the application's status, as for every other fetch.
+    protected override void OnAction(InvokePluginAction action)
+    {
+        if (action.ActionId != "rescan")
+        {
+            base.OnAction(action);
+            return;
+        }
+
+        if (!IsEnabled)
+        {
+            Sender.Tell(new PluginActionResult(PluginActionOutcome.Error, "Spotify is disabled. Enable it first."));
+            return;
+        }
+
+        Self.Tell(RefreshNow.Instance);
+        Sender.Tell(new PluginActionResult(PluginActionOutcome.Ok,
+            "Asked Spotify for its available devices. New ones appear on the Setup page."));
     }
 
     // Edge-triggered unhealthy report: skips re-announcing the same reason back-to-back (the base

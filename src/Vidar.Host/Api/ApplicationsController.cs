@@ -15,28 +15,35 @@ namespace Vidar.Host.Api;
 public sealed class ApplicationsController : ControllerBase
 {
     private readonly IApplicationConfigRepository _repo;
+    private readonly IPluginManifestRepository _manifests;
     private readonly IRequiredActor<ApplicationStatusActor> _statusActorProvider;
     private readonly IRequiredActor<PluginRegistry> _pluginRegistryProvider;
     private readonly ILogger<ApplicationsController> _logger;
 
     public ApplicationsController(
         IApplicationConfigRepository repo,
+        IPluginManifestRepository manifests,
         IRequiredActor<ApplicationStatusActor> statusActorProvider,
         IRequiredActor<PluginRegistry> pluginRegistryProvider,
         ILogger<ApplicationsController> logger)
     {
         _repo = repo;
+        _manifests = manifests;
         _statusActorProvider = statusActorProvider;
         _pluginRegistryProvider = pluginRegistryProvider;
         _logger = logger;
     }
 
+    /// <summary>How long an action invocation waits for the plugin's answer.</summary>
+    public TimeSpan ActionTimeout { get; set; } = TimeSpan.FromSeconds(20);
+
     // Applications are discovered dynamically. The host holds NO hardcoded list of plugins:
     // an application exists if a plugin has announced itself on the `application-status`
-    // pubsub (tracked by ApplicationStatusActor) or if it has a persisted config. Adding a
-    // new integration therefore requires no change here — the plugin announces itself, the
-    // host merely relays runtime state. Presentation (display name, icon, description, config
-    // fields) lives in the frontend, which needs per-plugin config forms regardless.
+    // pubsub (tracked by ApplicationStatusActor), if it has a persisted config, or if it has
+    // ever registered a manifest. Adding a new integration therefore requires no change here.
+    // Presentation (display name, icon, description, settings fields, actions) comes from the
+    // plugin's manifest, read from the store only — so a stopped plugin still renders with its
+    // last-known manifest and there is a single source of truth.
 
     [HttpGet]
     public async Task<IActionResult> GetAll()
@@ -50,16 +57,19 @@ public sealed class ApplicationsController : ControllerBase
             .Where(kv => !kv.Key.Contains('/'))
             .ToDictionary(kv => kv.Key, kv => kv.Value);
 
-        var ids = configMap.Keys.Union(statuses.Keys);
+        var manifests = await _manifests.GetAllAsync();
+
+        var ids = configMap.Keys.Union(statuses.Keys).Union(manifests.Keys);
 
         var results = ids
             .Select(id =>
             {
                 configMap.TryGetValue(id, out var config);
                 statuses.TryGetValue(id, out var status);
-                return BuildResponse(id, config, status);
+                manifests.TryGetValue(id, out var manifest);
+                return BuildResponse(id, config, status, manifest);
             })
-            .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(r => r.Manifest.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         return Ok(results);
@@ -74,11 +84,14 @@ public sealed class ApplicationsController : ControllerBase
         var status = await statusActor.Ask<ApplicationStatusUpdate?>(
             new ApplicationStatusActor.GetStatus(id), TimeSpan.FromSeconds(3));
 
-        // Unknown to both the registry and the config store ⇒ this application does not exist.
-        if (config is null && status is null)
+        var manifest = await _manifests.GetByIdAsync(id);
+
+        // Unknown to the registry, the config store and the manifest store ⇒ this application
+        // does not exist.
+        if (config is null && status is null && manifest is null)
             return NotFound();
 
-        return Ok(BuildResponse(id, config, status));
+        return Ok(BuildResponse(id, config, status, manifest));
     }
 
     [HttpPut("{id}")]
@@ -88,7 +101,7 @@ public sealed class ApplicationsController : ControllerBase
         var config = existing ?? new ApplicationConfig
         {
             Id = id,
-            // Display name is a frontend concern; persist the id as a stable fallback.
+            // The display name comes from the plugin's manifest; persist the id as a stable fallback.
             Name = id,
             ApplicationType = ApplicationType.Provider,
         };
@@ -106,15 +119,52 @@ public sealed class ApplicationsController : ControllerBase
         return NoContent();
     }
 
-    // On-demand device rescan: routes a RescanDevices message to the plugin so it can surface newly
-    // available devices into discovery without any background polling (e.g. a "Rescan devices" button).
-    [HttpPost("{id}/rescan")]
-    public async Task<IActionResult> Rescan(string id)
+    // The one generic way to run any plugin action (add a device by address, rescan, …). The host
+    // validates the invocation against the stored manifest and relays it; it holds no knowledge of
+    // what an action does. Input values are never logged: they can be secrets.
+    [HttpPost("{id}/actions/{actionId}")]
+    public async Task<IActionResult> InvokeAction(string id, string actionId, [FromBody] InvokeActionRequest? request)
     {
+        var manifest = await _manifests.GetByIdAsync(id);
+        if (manifest is null)
+            return NotFound(new { error = $"Unknown application '{id}'" });
+
+        var action = manifest.Actions.FirstOrDefault(a => a.Id == actionId);
+        if (action is null)
+            return NotFound(new { error = $"Unknown action '{actionId}'" });
+
+        // Keep only the inputs the action declares, trimmed.
+        var submitted = request?.Values ?? new Dictionary<string, string>();
+        var values = new Dictionary<string, string>();
+        foreach (var input in action.Inputs)
+        {
+            var value = submitted.TryGetValue(input.Key, out var raw) ? raw?.Trim() ?? "" : "";
+            if (value.Length == 0)
+            {
+                if (input.Required)
+                    return BadRequest(new { error = $"{input.Label} is required", field = input.Key });
+                continue;
+            }
+            values[input.Key] = value;
+        }
+
+        _logger.LogInformation("Invoking action {ActionId} of application {Id}", actionId, id);
+
         var pluginRegistry = await _pluginRegistryProvider.GetAsync();
-        pluginRegistry.Tell(new RouteToPlugin(id, new RescanDevices(id)));
-        _logger.LogInformation("Requested device rescan for {Id}", id);
-        return Accepted();
+        PluginActionResult result;
+        try
+        {
+            result = await pluginRegistry.Ask<PluginActionResult>(
+                new RouteToPlugin(id, new InvokePluginAction(actionId, values)), ActionTimeout);
+        }
+        catch (AskTimeoutException)
+        {
+            _logger.LogWarning("Action {ActionId} of application {Id} timed out", actionId, id);
+            result = new PluginActionResult(PluginActionOutcome.Error,
+                "The integration did not answer in time. If you were adding a device, it may still appear in the discovered list.");
+        }
+
+        return Ok(ActionResultResponse.From(result));
     }
 
     private async Task<Dictionary<string, ApplicationStatusUpdate>> GetStatusesAsync()
@@ -126,8 +176,11 @@ public sealed class ApplicationsController : ControllerBase
     }
 
     private static ApplicationResponse BuildResponse(
-        string id, ApplicationConfig? config, ApplicationStatusUpdate? status) =>
-        new(
+        string id, ApplicationConfig? config, ApplicationStatusUpdate? status, PluginManifest? stored)
+    {
+        var manifest = stored ?? PluginManifest.Default(id);
+        var secretKeys = manifest.Settings.Where(f => f.IsSecret).Select(f => f.Key).ToHashSet();
+        return new(
             Id: id,
             Name: config?.Name ?? id,
             // The plugin's live announcement is authoritative for its kind; fall back to a
@@ -138,8 +191,15 @@ public sealed class ApplicationsController : ControllerBase
             Enabled: config?.Enabled ?? false,
             Status: status?.Status ?? "unconfigured",
             DeviceCount: status?.DeviceCount ?? 0,
-            Settings: SettingsSecrets.Redact(config?.Settings ?? new Dictionary<string, string>()),
-            ErrorMessage: status?.ErrorMessage);
+            Settings: SettingsSecrets.Redact(config?.Settings ?? new Dictionary<string, string>(), secretKeys),
+            ErrorMessage: status?.ErrorMessage,
+            Manifest: ManifestResponse.From(manifest));
+    }
+}
+
+public sealed class InvokeActionRequest
+{
+    public Dictionary<string, string>? Values { get; set; }
 }
 
 public sealed class UpdateApplicationRequest

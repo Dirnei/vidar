@@ -11,6 +11,17 @@ public sealed class DreoBridgeActor : PluginActorBase
 {
     protected override string PluginId => "dreo";
 
+    // How this integration presents itself (see PluginManifest). Lists are built with
+    // `new List<T> { ... }` on purpose: never a collection expression in a cluster message.
+    public static readonly PluginManifest ManifestDefinition = new(
+        "Dreo",
+        "\U0001F4A8",
+        "Dreo smart ceiling fans via your Dreo account. Use the Connect wizard to sign in.",
+        new List<PluginField>(),
+        new List<PluginAction>());
+
+    protected override PluginManifest Manifest => ManifestDefinition;
+
     public static Akka.Actor.Props Props(string brokerHost, int brokerPort, string baseTopic) =>
         Akka.Actor.Props.Create(() => new DreoBridgeActor(brokerHost, brokerPort, baseTopic));
 

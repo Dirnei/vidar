@@ -58,6 +58,164 @@ public sealed class ShellyBridgeActorTests : TestKit
                 : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
     }
 
+    // Answers like a Shelly: a canned JSON body per URL path; any other path is a 404.
+    private sealed class StubShellyHandler(Dictionary<string, string> bodiesByPath) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(bodiesByPath.TryGetValue(request.RequestUri!.AbsolutePath, out var body)
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) }
+                : new HttpResponseMessage(HttpStatusCode.NotFound));
+    }
+
+    private sealed class UnreachableHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(new HttpRequestException("No route to host"));
+    }
+
+    private static readonly Dictionary<string, string> Gen2Switch = new()
+    {
+        ["/shelly"] = """{"gen":2,"mac":"A8032ABCDEF0","model":"SNSW-001P16EU"}""",
+        ["/rpc/Shelly.GetStatus"] = """{"switch:0":{"output":true,"apower":1.5}}""",
+        ["/rpc/Shelly.GetDeviceInfo"] = """{"name":"Kitchen Plug"}""",
+    };
+
+    private IActorRef CreateBridge(HttpMessageHandler handler)
+    {
+        var registry = ActorRegistry.For(Sys);
+        registry.Register<PluginRegistry>(CreateTestProbe());
+        registry.Register<DeviceTwinRegion>(CreateTestProbe());
+        return Sys.ActorOf(ShellyBridgeActor.Props(new ShellyHttpClient(new HttpClient(handler))));
+    }
+
+    private Akka.TestKit.TestProbe SubscribeToDiscovered()
+    {
+        var probe = CreateTestProbe();
+        DistributedPubSub.Get(Sys).Mediator.Tell(new Subscribe("device-discovered", probe), probe);
+        probe.ExpectMsg<SubscribeAck>();
+        return probe;
+    }
+
+    private static InvokePluginAction AddDevice(string host) =>
+        new("add-device", new Dictionary<string, string> { ["host"] = host });
+
+    [Fact]
+    public void Manifest_DeclaresAddDeviceActionWithRequiredHost_AndNoSettings()
+    {
+        var manifest = ShellyBridgeActor.ManifestDefinition;
+
+        Assert.Equal("Shelly", manifest.DisplayName);
+        Assert.Empty(manifest.Settings);
+        var action = Assert.Single(manifest.Actions);
+        Assert.Equal("add-device", action.Id);
+        Assert.Equal(PluginActionKind.AddDevice, action.Kind);
+        var host = Assert.Single(action.Inputs);
+        Assert.Equal("host", host.Key);
+        Assert.True(host.Required);
+    }
+
+    [Fact]
+    public void AddDevice_Reachable_DiscoversDeviceAndRepliesOk()
+    {
+        var discovered = SubscribeToDiscovered();
+        var bridge = CreateBridge(new StubShellyHandler(Gen2Switch));
+
+        bridge.Tell(AddDevice("10.0.0.7"), TestActor);
+
+        var result = ExpectMsg<PluginActionResult>(TimeSpan.FromSeconds(5));
+        Assert.Equal(PluginActionOutcome.Ok, result.Outcome);
+        Assert.Contains("10.0.0.7", result.Message);
+
+        var device = discovered.ExpectMsg<DeviceDiscovered>(TimeSpan.FromSeconds(5));
+        Assert.Equal("shelly", device.CommunicationType);
+        Assert.Equal("A8032ABCDEF0", device.NativeId);
+        Assert.Equal(new[] { "switch", "power", "energy" }, device.Capabilities.Select(c => c.Key));
+        Assert.Equal("10.0.0.7", device.Metadata["host"]);
+        Assert.Equal("2", device.Metadata["generation"]);
+        Assert.Equal("Kitchen Plug", device.Metadata["name"]);
+    }
+
+    [Fact]
+    public void AddDevice_DualCover_DiscoversOneDevicePerChannel()
+    {
+        var discovered = SubscribeToDiscovered();
+        var bridge = CreateBridge(new StubShellyHandler(new Dictionary<string, string>
+        {
+            ["/shelly"] = """{"gen":2,"mac":"2CBCBBB0F278"}""",
+            ["/rpc/Shelly.GetStatus"] = """{"cover:0":{"apower":0},"cover:1":{"apower":0}}""",
+        }));
+
+        bridge.Tell(AddDevice("10.0.0.9"), TestActor);
+
+        Assert.Equal(PluginActionOutcome.Ok, ExpectMsg<PluginActionResult>(TimeSpan.FromSeconds(5)).Outcome);
+        var ids = new[]
+        {
+            discovered.ExpectMsg<DeviceDiscovered>(TimeSpan.FromSeconds(5)).NativeId,
+            discovered.ExpectMsg<DeviceDiscovered>(TimeSpan.FromSeconds(5)).NativeId,
+        };
+        Assert.Equal(new[] { "2CBCBBB0F278-0", "2CBCBBB0F278-1" }, ids);
+    }
+
+    [Fact]
+    public void AddDevice_Gen1_UsesStatusAndSettingsEndpoints()
+    {
+        var discovered = SubscribeToDiscovered();
+        var bridge = CreateBridge(new StubShellyHandler(new Dictionary<string, string>
+        {
+            ["/shelly"] = """{"type":"SHSW-1","mac":"AABBCCDDEEFF","num_outputs":1}""",
+            ["/status"] = """{"relays":[{"ison":false}],"tmp":{"tC":30}}""",
+            ["/settings"] = """{"name":"Hall Relay"}""",
+        }));
+
+        bridge.Tell(AddDevice("10.0.0.8"), TestActor);
+
+        Assert.Equal(PluginActionOutcome.Ok, ExpectMsg<PluginActionResult>(TimeSpan.FromSeconds(5)).Outcome);
+        var device = discovered.ExpectMsg<DeviceDiscovered>(TimeSpan.FromSeconds(5));
+        Assert.Equal(new[] { "switch", "power", "energy", "temperature" }, device.Capabilities.Select(c => c.Key));
+        Assert.Equal("1", device.Metadata["generation"]);
+        Assert.Equal("Hall Relay", device.Metadata["name"]);
+    }
+
+    [Fact]
+    public void AddDevice_Unreachable_RepliesErrorAndDiscoversNothing()
+    {
+        var discovered = SubscribeToDiscovered();
+        var bridge = CreateBridge(new UnreachableHandler());
+
+        bridge.Tell(AddDevice("10.0.0.250"), TestActor);
+
+        var result = ExpectMsg<PluginActionResult>(TimeSpan.FromSeconds(5));
+        Assert.Equal(PluginActionOutcome.Error, result.Outcome);
+        Assert.Contains("Cannot reach device at 10.0.0.250", result.Message);
+        discovered.ExpectNoMsg(TimeSpan.FromMilliseconds(300));
+    }
+
+    [Fact]
+    public void AddDevice_AlreadyConfigured_RepliesOkWithThatMessage_AndDoesNotRediscover()
+    {
+        var discovered = SubscribeToDiscovered();
+        var bridge = CreateBridge(new StubShellyHandler(Gen2Switch));
+        bridge.Tell(new RegisterDeviceForPolling(Guid.NewGuid(), "shelly", "A8032ABCDEF0", "10.0.0.7", 2,
+            [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }]));
+
+        bridge.Tell(AddDevice("10.0.0.7"), TestActor);
+
+        var result = ExpectMsg<PluginActionResult>(TimeSpan.FromSeconds(5));
+        Assert.Equal(PluginActionOutcome.Ok, result.Outcome);
+        Assert.Contains("already configured", result.Message);
+        discovered.ExpectNoMsg(TimeSpan.FromMilliseconds(300));
+    }
+
+    [Fact]
+    public void UnknownAction_RepliesError()
+    {
+        var bridge = CreateBridge(new StubShellyHandler(Gen2Switch));
+
+        bridge.Tell(new InvokePluginAction("nope", new Dictionary<string, string>()), TestActor);
+
+        Assert.Equal(PluginActionOutcome.Error, ExpectMsg<PluginActionResult>(TimeSpan.FromSeconds(5)).Outcome);
+    }
+
     // Regression: a device configured at runtime (RegisterDeviceForPolling arriving after the
     // bridge started) must become commandable without a restart. Previously the Shelly bridge
     // only registered the startup batch (OnPluginRegistered) and dropped runtime registrations.

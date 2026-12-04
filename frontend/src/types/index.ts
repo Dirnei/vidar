@@ -106,6 +106,43 @@ export interface Application {
   deviceCount: number;
   settings: Record<string, string>;
   errorMessage: string | null;
+  manifest: PluginManifest;
+}
+
+// How an integration describes itself. Declared by the plugin, relayed by the host: the frontend
+// holds no built-in list of integrations, their settings fields or their add-device forms.
+export interface PluginManifest {
+  displayName: string;
+  icon: string;
+  description: string;
+  settings: PluginField[];
+  actions: PluginAction[];
+}
+
+export interface PluginField {
+  key: string;
+  label: string;
+  type: 'text' | 'password' | 'number' | 'boolean';
+  placeholder: string | null;
+  defaultValue: string | null;
+  help: string | null;
+  /** True for password fields and for any field the plugin flags secret: mask it. */
+  secret: boolean;
+  required: boolean;
+}
+
+export interface PluginAction {
+  id: string;
+  label: string;
+  /** `add-device` actions become forms on the Setup page; `general` ones are buttons on the card. */
+  kind: 'general' | 'add-device';
+  description: string | null;
+  inputs: PluginField[];
+}
+
+export interface PluginActionResult {
+  outcome: 'ok' | 'pending' | 'error';
+  message: string;
 }
 
 export interface WebhookRoute {

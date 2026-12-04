@@ -36,6 +36,7 @@ builder.Services.AddSingleton<IDeviceStateRepository>(new MongoDeviceStateReposi
 builder.Services.AddSingleton<IGroupRepository>(new MongoGroupRepository(database));
 builder.Services.AddSingleton<IHistoryRepository>(new MongoHistoryRepository(database));
 builder.Services.AddSingleton<IApplicationConfigRepository>(new MongoApplicationConfigRepository(database));
+builder.Services.AddSingleton<IPluginManifestRepository>(new MongoPluginManifestRepository(database));
 builder.Services.AddSingleton<IWebhookRouteCache, WebhookRouteCache>();
 builder.Services.AddSingleton<IWebhookPayloadRepository>(new MongoWebhookPayloadRepository(database));
 builder.Services.AddSingleton<IWebhookEventRepository>(new MongoWebhookEventRepository(database));
@@ -53,10 +54,6 @@ builder.Services.AddHttpClient<IDreoAuth, SidecarDreoAuth>(c =>
 var loxone2mqttUrl = Environment.GetEnvironmentVariable("LOXONE2MQTT_URL") ?? "http://loxone2mqtt:8897";
 builder.Services.AddHttpClient<ILoxoneSidecar, LoxoneSidecar>(c =>
     c.BaseAddress = new Uri(loxone2mqttUrl));
-builder.Services.AddHttpClient("shelly", client =>
-{
-    client.Timeout = TimeSpan.FromSeconds(5);
-});
 builder.Services.AddHttpClient("protect", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(15);
@@ -75,6 +72,7 @@ builder.Services.AddAkka("vidar", (configBuilder, sp) =>
     var historyRepo = sp.GetRequiredService<IHistoryRepository>();
 
     var appRepo = sp.GetRequiredService<IApplicationConfigRepository>();
+    var manifestRepo = sp.GetRequiredService<IPluginManifestRepository>();
 
     var webhookRouteCache = sp.GetRequiredService<IWebhookRouteCache>();
     var webhookPayloads = sp.GetRequiredService<IWebhookPayloadRepository>();
@@ -93,7 +91,7 @@ builder.Services.AddAkka("vidar", (configBuilder, sp) =>
         .WithDistributedPubSub("")
         .WithSingleton<PluginRegistry>(
             "plugin-registry",
-            PluginRegistryActor.Props(deviceRepo, appRepo),
+            PluginRegistryActor.Props(deviceRepo, appRepo, manifestRepo),
             new ClusterSingletonOptions { Role = "host" })
         .WithShardRegion<DeviceTwinRegion>(
             "device-twin",

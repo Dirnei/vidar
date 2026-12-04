@@ -92,7 +92,8 @@ public sealed class SpotifyBridgeActorHealthTests : TestKit
                 m => m.Status == "awaiting_auth", TimeSpan.FromSeconds(3));
 
             // "Rescan devices" drives a one-shot fetch even without a completed OAuth flow.
-            bridge.Tell(new RescanDevices("spotify"), TestActor);
+            bridge.Tell(new InvokePluginAction("rescan", new Dictionary<string, string>()), TestActor);
+            Assert.Equal(PluginActionOutcome.Ok, ExpectMsg<PluginActionResult>(TimeSpan.FromSeconds(3)).Outcome);
 
             var update = statusProbe.FishForMessage<ApplicationStatusUpdate>(
                 m => m.Status == "error", TimeSpan.FromSeconds(3));
@@ -206,7 +207,8 @@ public sealed class SpotifyBridgeActorHealthTests : TestKit
             statusProbe.ExpectMsg<ApplicationStatusUpdate>(
                 m => m.Status == "awaiting_auth", TimeSpan.FromSeconds(3));
 
-            bridge.Tell(new RescanDevices("spotify"), TestActor);
+            bridge.Tell(new InvokePluginAction("rescan", new Dictionary<string, string>()), TestActor);
+            Assert.Equal(PluginActionOutcome.Ok, ExpectMsg<PluginActionResult>(TimeSpan.FromSeconds(3)).Outcome);
             statusProbe.FishForMessage<ApplicationStatusUpdate>(
                 m => m.Status == "error", TimeSpan.FromSeconds(3));
 

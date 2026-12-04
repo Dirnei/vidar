@@ -47,6 +47,11 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
     // never classifies plugins itself.
     protected virtual ApplicationType AppType => ApplicationType.Provider;
 
+    // How this plugin presents itself: name, icon, description, settings fields and actions.
+    // Sent with every registration. Build the lists with `new List<T> { ... }`, never a
+    // collection expression — see PluginManifest.
+    protected virtual PluginManifest Manifest => PluginManifest.Default(PluginId);
+
     protected PluginActorBase()
     {
         var actorRegistry = ActorRegistry.For(Context.System);
@@ -58,7 +63,7 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
         Receive<ClusterEvent.MemberUp>(msg =>
         {
             if (msg.Member.HasRole("host"))
-                PluginRegistry.Tell(new RegisterPlugin(PluginId, Self));
+                PluginRegistry.Tell(new RegisterPlugin(PluginId, Self, Manifest));
         });
 
         Receive<PluginRegistered>(msg =>
@@ -93,13 +98,17 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
         Receive<RepublishStatus>(_ => DoPublishStatus());
 
         Receive<DataWatchdogCheck>(_ => CheckDataFreshness());
+
+        // Manifest action invoked through the host's generic action endpoint. Input values are
+        // deliberately not logged: they can be secrets.
+        Receive<InvokePluginAction>(msg => OnAction(msg));
     }
 
     protected override void PreStart()
     {
         base.PreStart();
         Cluster.Get(Context.System).Subscribe(Self, typeof(ClusterEvent.MemberUp));
-        PluginRegistry.Tell(new RegisterPlugin(PluginId, Self));
+        PluginRegistry.Tell(new RegisterPlugin(PluginId, Self, Manifest));
     }
 
     protected void Discover(Guid deviceId, string nativeId,
@@ -248,4 +257,12 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
 
     protected virtual void OnDeviceRegistered(Guid deviceId, string nativeId,
         RegisterDeviceForPolling registration) { }
+
+    /// <summary>
+    /// Handles a manifest action. Answer the asker with a <see cref="PluginActionResult"/>:
+    /// <c>Sender.Tell(...)</c> directly, or capture <c>Sender</c> and answer when an async probe
+    /// completes. Never log <see cref="InvokePluginAction.Values"/>.
+    /// </summary>
+    protected virtual void OnAction(InvokePluginAction action) =>
+        Sender.Tell(new PluginActionResult(PluginActionOutcome.Error, "unknown action"));
 }

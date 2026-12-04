@@ -547,6 +547,13 @@ button, [role="switch"] {
   color: var(--accent-red);
 }
 
+/* An action that is still in progress on the integration's side (e.g. waiting for a prompt on the device). */
+.feedback-banner.pending {
+  background-color: var(--accent-blue-dim);
+  border: 1px solid rgba(147, 197, 253, 0.3);
+  color: var(--accent-blue);
+}
+
 /* Discovery device card */
 .discovery-card {
   background: var(--bg-elevated);

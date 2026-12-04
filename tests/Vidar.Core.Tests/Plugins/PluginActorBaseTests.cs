@@ -82,6 +82,94 @@ public sealed class PluginActorBaseTests : TestKit
         public sealed record DoReportDeviceHealthy(Guid DeviceId);
     }
 
+    private sealed class ManifestPlugin : PluginActorBase
+    {
+        protected override string PluginId => "manifest-plugin";
+
+        protected override PluginManifest Manifest => new(
+            "Manifest Plugin", "M", "A plugin with a manifest",
+            new List<PluginField> { new("host", "Host", Required: true) },
+            new List<PluginAction>
+            {
+                new("ping", "Ping", PluginActionKind.General, new List<PluginField>()),
+            });
+
+        protected override void OnAction(InvokePluginAction action)
+        {
+            if (action.ActionId == "ping")
+                Sender.Tell(new PluginActionResult(PluginActionOutcome.Ok, "pong " + action.Values.GetValueOrDefault("who")));
+            else
+                base.OnAction(action);
+        }
+
+        public static Props Props() => Akka.Actor.Props.Create(() => new ManifestPlugin());
+    }
+
+    [Fact]
+    public void Registration_SendsOverriddenManifest()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+
+        Sys.ActorOf(ManifestPlugin.Props());
+
+        var reg = pluginRegistry.ExpectMsg<RegisterPlugin>();
+        Assert.Equal("manifest-plugin", reg.PluginId);
+        Assert.NotNull(reg.Manifest);
+        Assert.Equal("Manifest Plugin", reg.Manifest!.DisplayName);
+        Assert.Equal("host", Assert.Single(reg.Manifest.Settings).Key);
+        Assert.Equal("ping", Assert.Single(reg.Manifest.Actions).Id);
+    }
+
+    [Fact]
+    public void Registration_WithoutOverride_SendsDefaultManifest()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+
+        Sys.ActorOf(TestPlugin.Props());
+
+        var reg = pluginRegistry.ExpectMsg<RegisterPlugin>();
+        Assert.NotNull(reg.Manifest);
+        Assert.Equal("test-plugin", reg.Manifest!.DisplayName);
+        Assert.Empty(reg.Manifest.Settings);
+        Assert.Empty(reg.Manifest.Actions);
+    }
+
+    [Fact]
+    public void InvokePluginAction_Default_RepliesUnknownActionError()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new InvokePluginAction("anything", new Dictionary<string, string>()), TestActor);
+
+        var result = ExpectMsg<PluginActionResult>();
+        Assert.Equal(PluginActionOutcome.Error, result.Outcome);
+        Assert.Equal("unknown action", result.Message);
+    }
+
+    [Fact]
+    public async Task InvokePluginAction_Override_ReplyReachesAsker()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+
+        var plugin = Sys.ActorOf(ManifestPlugin.Props());
+
+        var result = await plugin.Ask<PluginActionResult>(
+            new InvokePluginAction("ping", new Dictionary<string, string> { ["who"] = "me" }),
+            TimeSpan.FromSeconds(3));
+
+        Assert.Equal(PluginActionOutcome.Ok, result.Outcome);
+        Assert.Equal("pong me", result.Message);
+    }
+
     private void RegisterProbes(TestProbe pluginRegistry, TestProbe shardProxy)
     {
         var registry = ActorRegistry.For(Sys);

@@ -36,6 +36,23 @@ public sealed class UniFiBridgeActor : PluginActorBase
 
     protected override string PluginId => "unifi";
 
+    // How this integration presents itself (see PluginManifest). Lists are built with
+    // `new List<T> { ... }` on purpose: never a collection expression in a cluster message.
+    public static readonly PluginManifest ManifestDefinition = new(
+        "UniFi Network",
+        "\u2B21",
+        "Ubiquiti UniFi network devices and clients.",
+        new List<PluginField>
+        {
+            new("host", "Host / IP", Placeholder: "e.g. 192.168.1.1"),
+            new("apiKey", "API Key", PluginFieldType.Password, Placeholder: "UniFi API key"),
+            new("siteId", "Site ID", Placeholder: "default", DefaultValue: "default"),
+            new("pollIntervalSeconds", "Poll Interval (seconds)", Placeholder: "30", DefaultValue: "30"),
+        },
+        new List<PluginAction>());
+
+    protected override PluginManifest Manifest => ManifestDefinition;
+
     // Internal messages
     private sealed class PollTick { public static readonly PollTick Instance = new(); }
     private sealed class InitialFetch { public static readonly InitialFetch Instance = new(); }

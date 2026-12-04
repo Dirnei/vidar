@@ -99,6 +99,55 @@ public class SettingsSecretsTests
     }
 
     [Fact]
+    public void Redact_ManifestDeclaredKeyWithoutMarker_IsRedacted()
+    {
+        var settings = new Dictionary<string, string> { ["pairingPin"] = "1234", ["host"] = "h" };
+
+        var result = SettingsSecrets.Redact(settings, new HashSet<string> { "pairingPin" });
+
+        Assert.Equal(SettingsSecrets.RedactedSentinel, result["pairingPin"]);
+        Assert.Equal("h", result["host"]);
+    }
+
+    [Fact]
+    public void RedactThenPreserve_ManifestDeclaredKey_KeepsStoredValue()
+    {
+        var stored = new Dictionary<string, string> { ["pairingPin"] = "1234", ["host"] = "old" };
+        var secretKeys = new HashSet<string> { "pairingPin" };
+
+        // The client reads the redacted settings, edits only the host and saves them back.
+        var roundTripped = SettingsSecrets.Redact(stored, secretKeys);
+        roundTripped["host"] = "new";
+        var saved = SettingsSecrets.PreserveRedacted(roundTripped, stored);
+
+        Assert.Equal("1234", saved["pairingPin"]);
+        Assert.Equal("new", saved["host"]);
+    }
+
+    [Fact]
+    public void Redact_UndeclaredMarkerKey_StillRedactedWhenSecretKeysGiven()
+    {
+        var settings = new Dictionary<string, string> { ["account.token"] = "tok" };
+
+        var result = SettingsSecrets.Redact(settings, new HashSet<string> { "pairingPin" });
+
+        Assert.Equal(SettingsSecrets.RedactedSentinel, result["account.token"]);
+    }
+
+    [Fact]
+    public void Redact_NestedJson_StillRedactedWhenSecretKeysGiven()
+    {
+        const string json = """[{"serial":"A","password":"p"}]""";
+        var settings = new Dictionary<string, string> { ["miniservers"] = json };
+
+        var result = SettingsSecrets.Redact(settings, new HashSet<string> { "pairingPin" });
+
+        using var doc = System.Text.Json.JsonDocument.Parse(result["miniservers"]);
+        Assert.Equal("A", doc.RootElement[0].GetProperty("serial").GetString());
+        Assert.Equal(SettingsSecrets.RedactedSentinel, doc.RootElement[0].GetProperty("password").GetString());
+    }
+
+    [Fact]
     public void PreserveRedacted_NonSentinelValues_PassThroughUnchanged()
     {
         var incoming = new Dictionary<string, string> { ["host"] = "brandnew" };

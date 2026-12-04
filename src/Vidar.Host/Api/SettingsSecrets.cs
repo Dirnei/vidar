@@ -17,21 +17,27 @@ public static class SettingsSecrets
         "password", "passwd", "pwd", "secret", "token", "apikey", "accesscode", "rscpkey", "credential",
     ];
 
-    private static bool IsSecretKey(string key) =>
+    // A key is secret when the plugin's manifest declares it secret, OR when its name looks like a
+    // credential. The marker fallback must stay: some integrations store credentials under keys no
+    // manifest field describes (Loxone `miniservers`, Dreo `account.token`).
+    private static bool IsSecretKey(string key, IReadOnlySet<string>? secretKeys = null) =>
+        (secretKeys is not null && secretKeys.Contains(key)) ||
         SecretKeyMarkers.Any(marker => key.Contains(marker, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Returns a new dictionary with secret-bearing values replaced by <see cref="RedactedSentinel"/>.
     /// Top-level keys are matched directly; values that parse as JSON objects/arrays are deep-redacted
     /// (e.g. Loxone's `miniservers` array, whose entries carry a nested `password`). Never mutates
-    /// the input.
+    /// the input. <paramref name="secretKeys"/> are the keys the plugin's manifest flags secret;
+    /// they are redacted in addition to keys matched by the name heuristic.
     /// </summary>
-    public static Dictionary<string, string> Redact(IReadOnlyDictionary<string, string> settings)
+    public static Dictionary<string, string> Redact(
+        IReadOnlyDictionary<string, string> settings, IReadOnlySet<string>? secretKeys = null)
     {
         var result = new Dictionary<string, string>();
         foreach (var (key, value) in settings)
         {
-            if (IsSecretKey(key))
+            if (IsSecretKey(key, secretKeys))
             {
                 result[key] = RedactedSentinel;
                 continue;
@@ -47,7 +53,8 @@ public static class SettingsSecrets
     /// Returns a new dictionary where any incoming entry whose value is the redacted sentinel is
     /// replaced by the corresponding value from <paramref name="existing"/>; if there is no prior
     /// value for that key, the entry is dropped rather than persisting the literal sentinel. All
-    /// other incoming entries pass through unchanged.
+    /// other incoming entries pass through unchanged. Preservation is driven by the sentinel, not
+    /// by the key, so it covers manifest-declared and heuristically-detected secrets alike.
     /// </summary>
     public static Dictionary<string, string> PreserveRedacted(
         IReadOnlyDictionary<string, string> incoming, IReadOnlyDictionary<string, string>? existing)

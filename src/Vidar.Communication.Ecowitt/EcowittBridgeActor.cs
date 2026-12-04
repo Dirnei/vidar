@@ -17,6 +17,25 @@ public sealed class EcowittBridgeActor : PluginActorBase
 {
     protected override string PluginId => "ecowitt";
 
+    // How this integration presents itself (see PluginManifest). Lists are built with
+    // `new List<T> { ... }` on purpose: never a collection expression in a cluster message.
+    public static readonly PluginManifest ManifestDefinition = new(
+        "Ecowitt Weather",
+        "\U0001F326\uFE0F",
+        "Ecowitt weather station via the gateway’s native MQTT publications on EMQX. Point the gateway at EMQX with a matching topic, then set the connection here.",
+        new List<PluginField>
+        {
+            new("mqttHost", "MQTT Broker Host", Placeholder: "emqx", DefaultValue: "emqx"),
+            new("mqttPort", "MQTT Port", Placeholder: "1883", DefaultValue: "1883"),
+            new("mqttUser", "MQTT Username", Placeholder: "optional"),
+            new("mqttPassword", "MQTT Password", PluginFieldType.Password, Placeholder: "optional"),
+            new("topic", "Base Topic", Placeholder: "ecowitt", DefaultValue: "ecowitt"),
+            new("staleAfterSeconds", "Stale After (seconds)", Placeholder: "300", DefaultValue: "300"),
+        },
+        new List<PluginAction>());
+
+    protected override PluginManifest Manifest => ManifestDefinition;
+
     // Null until the user supplies at least an MQTT host + topic via the Applications UI.
     // While null the actor stays idle and never touches the broker.
     private EcowittConfig? _config;

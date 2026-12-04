@@ -2,8 +2,62 @@ using System.Text.Json;
 
 namespace Vidar.Communication.Shelly;
 
+/// <summary>The raw answers of one add-by-IP probe; see <see cref="ShellyHttpClient.ProbeAsync"/>.</summary>
+public sealed record ShellyProbeDocuments(JsonDocument Shelly, JsonDocument? Status, JsonDocument? NameSource);
+
 public sealed class ShellyHttpClient(HttpClient httpClient)
 {
+    // ── Add-by-IP probe ───────────────────────────────────────────────────────
+
+    // Each probe request gives up after this long. The polling calls below rely on the
+    // HttpClient's own (long) timeout; a probe answers a waiting user and must stay well inside
+    // the host's action timeout even when all three requests run into it.
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Fetches the documents <see cref="ShellyProbe"/> needs. Throws when <c>/shelly</c> cannot
+    /// be read (nothing answers at that address); the status and name documents are best-effort
+    /// and come back null when unreadable.
+    /// </summary>
+    public async Task<ShellyProbeDocuments> ProbeAsync(string host)
+    {
+        // /shelly works on both Gen1 and Gen2 and tells them apart.
+        var shelly = await GetJsonAsync($"http://{host}/shelly");
+        var generation = ShellyProbe.Generation(shelly.RootElement);
+
+        var status = await TryGetJsonAsync(generation >= 2
+            ? $"http://{host}/rpc/Shelly.GetStatus"
+            : $"http://{host}/status");
+
+        // Device name — Gen1: /settings, Gen2: /rpc/Shelly.GetDeviceInfo
+        var nameSource = await TryGetJsonAsync(generation >= 2
+            ? $"http://{host}/rpc/Shelly.GetDeviceInfo"
+            : $"http://{host}/settings");
+
+        return new ShellyProbeDocuments(shelly, status, nameSource);
+    }
+
+    private async Task<JsonDocument> GetJsonAsync(string url)
+    {
+        using var cts = new CancellationTokenSource(ProbeTimeout);
+        using var response = await httpClient.GetAsync(url, cts.Token);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
+        return await JsonDocument.ParseAsync(stream, cancellationToken: cts.Token);
+    }
+
+    private async Task<JsonDocument?> TryGetJsonAsync(string url)
+    {
+        try
+        {
+            return await GetJsonAsync(url);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     // ── Gen2 (RPC) ────────────────────────────────────────────────────────────
 
     public async Task<JsonDocument?> GetStatusAsync(string host)

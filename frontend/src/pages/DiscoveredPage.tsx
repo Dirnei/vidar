@@ -1,22 +1,131 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import type { DiscoveredDevice, Room, ActiveFilters, FilterSection } from '../types';
-import { getDiscoveredDevices, getRooms, configureDiscoveredDevice, discoverShellyDevice, discoverBambuDevice, discoverSamsungDevice } from '../api/client';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Application, DiscoveredDevice, PluginAction, PluginActionResult, Room, ActiveFilters, FilterSection } from '../types';
+import { getApplications, getDiscoveredDevices, getRooms, configureDiscoveredDevice, invokeAction } from '../api/client';
 import { ConfigureDeviceModal } from '../components/ConfigureDeviceModal';
 import { CapabilityIcon, primaryCapabilityIcon } from '../components/CapabilityIcon';
 import { FilterPanel, MobileFilterDrawer } from '../components/FilterPanel';
+import { ManifestForm, initialValues, firstMissingRequired } from '../components/ManifestForm';
 import { deriveDeviceType } from '../utils/deviceType';
+
+// One add-device form, generated from an `add-device` action an integration declares in its
+// manifest: one input per declared field, submitted through the generic action endpoint. Nothing
+// here is specific to any integration.
+function AddDeviceForm({ app, action, onDevicesChanged }: {
+  app: Application;
+  action: PluginAction;
+  onDevicesChanged: () => Promise<void>;
+}) {
+  const [values, setValues] = useState<Record<string, string>>(() => initialValues(action.inputs));
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<PluginActionResult | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const incomplete = !!firstMissingRequired(action.inputs, values);
+
+  // The integration publishes the device asynchronously, so refresh now and again a little later.
+  // `pending` means it is waiting on something outside our control (e.g. a prompt on the device
+  // itself): keep refreshing for a while so the device appears without a manual reload.
+  function refreshDiscovered(outcome: 'ok' | 'pending') {
+    void (async () => {
+      const delays = outcome === 'ok' ? [0, 1500, 4000] : [0, ...Array<number>(10).fill(4000)];
+      for (const delay of delays) {
+        if (delay > 0) await new Promise(r => setTimeout(r, delay));
+        if (!mounted.current) return;
+        await onDevicesChanged().catch(() => undefined);
+      }
+    })();
+  }
+
+  async function submit() {
+    if (busy || incomplete) return;
+    setBusy(true);
+    setResult(null);
+    try {
+      const r = await invokeAction(app.id, action.id, values);
+      setResult(r);
+      if (r.outcome !== 'error') {
+        // Entered values are kept on error so the user can correct and retry.
+        setValues(initialValues(action.inputs));
+        refreshDiscovered(r.outcome);
+      }
+    } catch (err) {
+      setResult({ outcome: 'error', message: err instanceof Error ? err.message : 'The request failed' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const displayName = app.manifest.displayName || app.name;
+
+  return (
+    <div
+      style={{
+        background: 'var(--bg-elevated)',
+        border: '1px solid var(--border-subtle)',
+        borderRadius: 'var(--radius-lg)',
+        padding: '20px 22px',
+        marginBottom: 20,
+        boxShadow: 'var(--shadow-card)',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: action.description ? 6 : 14 }}>
+        <div
+          style={{
+            fontFamily: 'var(--font-heading)',
+            fontSize: 14,
+            fontWeight: 600,
+            color: 'var(--text-secondary)',
+            letterSpacing: '-0.01em',
+          }}
+        >
+          {action.label}
+        </div>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+          {app.manifest.icon && <span aria-hidden="true">{app.manifest.icon} </span>}
+          {displayName}
+        </div>
+      </div>
+      {action.description && (
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 14 }}>{action.description}</div>
+      )}
+      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <ManifestForm
+          fields={action.inputs}
+          values={values}
+          onChange={setValues}
+          layout="inline"
+          disabled={busy}
+          onSubmit={submit}
+        />
+        <button
+          className="btn-primary"
+          style={{ flexShrink: 0, opacity: busy || incomplete ? 0.5 : 1 }}
+          disabled={busy || incomplete}
+          onClick={submit}
+        >
+          {busy ? 'Working…' : 'Discover'}
+        </button>
+      </div>
+      {result && (
+        <div className={`feedback-banner ${result.outcome === 'ok' ? 'success' : result.outcome}`} role="status">
+          <span aria-hidden="true">{result.outcome === 'ok' ? '✓' : result.outcome === 'pending' ? '…' : '✕'}</span>
+          {result.message}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function DiscoveredPage() {
   const [discovered, setDiscovered] = useState<DiscoveredDevice[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
   const [configuring, setConfiguring] = useState<DiscoveredDevice | null>(null);
-  const [shellyHost, setShellyHost] = useState('');
-  const [bambuHost, setBambuHost] = useState('');
-  const [bambuAccessCode, setBambuAccessCode] = useState('');
-  const [samsungHost, setSamsungHost] = useState('');
-  const [probing, setProbing] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [applications, setApplications] = useState<Application[]>([]);
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<ActiveFilters>({ protocol: new Set(), deviceType: new Set(), capability: new Set() });
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -30,84 +139,25 @@ export function DiscoveredPage() {
 
   useEffect(() => {
     loadData();
+    // The add-device forms come from the manifests; the page still works without them.
+    getApplications().then(setApplications).catch(() => setApplications([]));
   }, [loadData]);
+
+  // One form per `add-device` action of every enabled integration.
+  const addDeviceForms = useMemo(
+    () => applications
+      .filter(app => app.enabled)
+      .flatMap(app => (app.manifest?.actions ?? [])
+        .filter(action => action.kind === 'add-device')
+        .map(action => ({ app, action }))),
+    [applications],
+  );
 
   async function handleConfigure(name: string, roomId: string) {
     if (!configuring) return;
     await configureDiscoveredDevice(configuring.id, { name, roomId });
     setConfiguring(null);
     await loadData();
-  }
-
-  async function handleDiscoverShelly() {
-    const host = shellyHost.trim();
-    if (!host) return;
-    setProbing(true);
-    setFeedback(null);
-    try {
-      const result = await discoverShellyDevice(host);
-      if (result.status === 'discovered') {
-        setFeedback({ type: 'success', message: `Device found at ${host}` });
-        setShellyHost('');
-      } else {
-        setFeedback({ type: 'error', message: result.message ?? `No device found at ${host}` });
-      }
-      await loadData();
-    } catch (err) {
-      setFeedback({ type: 'error', message: `Failed to reach ${host}: ${err instanceof Error ? err.message : 'unknown error'}` });
-    } finally {
-      setProbing(false);
-    }
-  }
-
-  async function handleDiscoverBambu() {
-    const host = bambuHost.trim();
-    const code = bambuAccessCode.trim();
-    if (!host || !code) return;
-    setProbing(true);
-    setFeedback(null);
-    try {
-      const result = await discoverBambuDevice(host, code);
-      setFeedback({ type: 'success', message: result.message ?? `Connecting to ${host}…` });
-      setBambuHost('');
-      setBambuAccessCode('');
-      // Discovery is asynchronous: the worker connects over MQTT and publishes the printer to the
-      // discovered list once it responds. Refresh a few times so it appears without a manual reload.
-      void (async () => {
-        for (let i = 0; i < 4; i++) {
-          await new Promise((r) => setTimeout(r, 4000));
-          await loadData();
-        }
-      })();
-    } catch (err) {
-      setFeedback({ type: 'error', message: `Failed to reach ${host}: ${err instanceof Error ? err.message : 'unknown error'}` });
-    } finally {
-      setProbing(false);
-    }
-  }
-
-  async function handleDiscoverSamsung() {
-    const host = samsungHost.trim();
-    if (!host) return;
-    setProbing(true);
-    setFeedback(null);
-    try {
-      const result = await discoverSamsungDevice(host);
-      setFeedback({ type: 'success', message: result.message ?? `Connecting to ${host}…` });
-      setSamsungHost('');
-      // Discovery is asynchronous and needs the on-TV Allow prompt to be accepted (≤30s), so
-      // refresh for a while until the paired TV shows up — no manual reload needed.
-      void (async () => {
-        for (let i = 0; i < 10; i++) {
-          await new Promise((r) => setTimeout(r, 4000));
-          await loadData();
-        }
-      })();
-    } catch (err) {
-      setFeedback({ type: 'error', message: `Failed to reach ${host}: ${err instanceof Error ? err.message : 'unknown error'}` });
-    } finally {
-      setProbing(false);
-    }
   }
 
   // Derive device type for each discovered device
@@ -209,30 +259,6 @@ export function DiscoveredPage() {
 
   const hasActiveFilters = Object.values(filters).some(s => s.size > 0);
 
-  const inputStyle: React.CSSProperties = {
-    flex: 1,
-    minWidth: 0,
-    padding: '9px 13px',
-    backgroundColor: 'var(--bg-hover)',
-    border: '1px solid var(--border-default)',
-    borderRadius: 'var(--radius-sm)',
-    color: 'var(--text-primary)',
-    fontSize: 14,
-    outline: 'none',
-    fontFamily: 'var(--font-body)',
-    transition: 'border-color 0.2s, box-shadow 0.2s',
-  };
-
-  function handleInputFocus(e: React.FocusEvent<HTMLInputElement>) {
-    e.target.style.borderColor = 'var(--accent-primary)';
-    e.target.style.boxShadow = '0 0 0 3px var(--accent-primary-dim)';
-  }
-
-  function handleInputBlur(e: React.FocusEvent<HTMLInputElement>) {
-    e.target.style.borderColor = 'var(--border-default)';
-    e.target.style.boxShadow = 'none';
-  }
-
   if (loading) {
     return <div className="main-inner"><div style={{ color: 'var(--text-muted)', padding: 24, fontFamily: 'var(--font-body)' }}>Loading discovered devices…</div></div>;
   }
@@ -271,162 +297,11 @@ export function DiscoveredPage() {
             {filtered.length} of {discovered.length} device{discovered.length !== 1 ? 's' : ''}
           </div>
 
-          {/* Add Shelly device card */}
-          <div
-            style={{
-              background: 'var(--bg-elevated)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 'var(--radius-lg)',
-              padding: '20px 22px',
-              marginBottom: 28,
-              boxShadow: 'var(--shadow-card)',
-            }}
-          >
-            <div
-              style={{
-                fontFamily: 'var(--font-heading)',
-                fontSize: 14,
-                fontWeight: 600,
-                color: 'var(--text-secondary)',
-                marginBottom: 14,
-                letterSpacing: '-0.01em',
-              }}
-            >
-              Add Shelly Device by IP
-            </div>
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-              <input
-                style={inputStyle}
-                type="text"
-                placeholder="Shelly IP address (e.g. 192.168.1.42)"
-                value={shellyHost}
-                disabled={probing}
-                onChange={(e) => setShellyHost(e.target.value)}
-                onFocus={handleInputFocus}
-                onBlur={handleInputBlur}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleDiscoverShelly(); }}
-              />
-              <button
-                className="btn-primary"
-                style={{ flexShrink: 0, opacity: probing ? 0.5 : 1 }}
-                disabled={probing}
-                onClick={handleDiscoverShelly}
-              >
-                {probing ? 'Probing…' : 'Discover'}
-              </button>
-            </div>
-            {feedback && (
-              <div className={`feedback-banner ${feedback.type}`}>
-                <span>{feedback.type === 'success' ? '✓' : '✕'}</span>
-                {feedback.message}
-              </div>
-            )}
-          </div>
-
-          {/* Add Bambu printer card */}
-          <div
-            style={{
-              background: 'var(--bg-elevated)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 'var(--radius-lg)',
-              padding: '20px 22px',
-              marginBottom: 28,
-              boxShadow: 'var(--shadow-card)',
-            }}
-          >
-            <div
-              style={{
-                fontFamily: 'var(--font-heading)',
-                fontSize: 14,
-                fontWeight: 600,
-                color: 'var(--text-secondary)',
-                marginBottom: 14,
-                letterSpacing: '-0.01em',
-              }}
-            >
-              Add Bambu Printer by IP
-            </div>
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-              <input
-                style={inputStyle}
-                type="text"
-                placeholder="Printer IP (e.g. 192.168.1.50)"
-                value={bambuHost}
-                disabled={probing}
-                onChange={(e) => setBambuHost(e.target.value)}
-                onFocus={handleInputFocus}
-                onBlur={handleInputBlur}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleDiscoverBambu(); }}
-              />
-              <input
-                style={inputStyle}
-                type="text"
-                placeholder="Access code (from printer LAN screen)"
-                value={bambuAccessCode}
-                disabled={probing}
-                onChange={(e) => setBambuAccessCode(e.target.value)}
-                onFocus={handleInputFocus}
-                onBlur={handleInputBlur}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleDiscoverBambu(); }}
-              />
-              <button
-                className="btn-primary"
-                style={{ flexShrink: 0, opacity: probing ? 0.5 : 1 }}
-                disabled={probing}
-                onClick={handleDiscoverBambu}
-              >
-                {probing ? 'Connecting…' : 'Discover'}
-              </button>
-            </div>
-          </div>
-
-          {/* Add Samsung TV card */}
-          <div
-            style={{
-              background: 'var(--bg-elevated)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 'var(--radius-lg)',
-              padding: '20px 22px',
-              marginBottom: 20,
-            }}
-          >
-            <div
-              style={{
-                fontSize: 14,
-                fontWeight: 600,
-                color: 'var(--text-secondary)',
-                marginBottom: 6,
-                letterSpacing: '-0.01em',
-              }}
-            >
-              Add Samsung TV by IP
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 14 }}>
-              Enter the TV's IP address. Your TV will show an <strong>Allow</strong> prompt — accept it with the
-              remote to pair. It appears here once paired (this can take up to 30 seconds).
-            </div>
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-              <input
-                style={inputStyle}
-                type="text"
-                placeholder="TV IP (e.g. 192.168.1.60)"
-                value={samsungHost}
-                disabled={probing}
-                onChange={(e) => setSamsungHost(e.target.value)}
-                onFocus={handleInputFocus}
-                onBlur={handleInputBlur}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleDiscoverSamsung(); }}
-              />
-              <button
-                className="btn-primary"
-                style={{ flexShrink: 0, opacity: probing ? 0.5 : 1 }}
-                disabled={probing}
-                onClick={handleDiscoverSamsung}
-              >
-                {probing ? 'Connecting…' : 'Discover'}
-              </button>
-            </div>
-          </div>
+          {/* Add-device forms, generated from the integrations' manifests */}
+          {addDeviceForms.map(({ app, action }) => (
+            <AddDeviceForm key={`${app.id}/${action.id}`} app={app} action={action} onDevicesChanged={loadData} />
+          ))}
+          {addDeviceForms.length > 0 && <div style={{ height: 8 }} />}
 
           {/* Discovered devices list */}
           {filtered.length === 0 ? (

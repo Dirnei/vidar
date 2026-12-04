@@ -11,6 +11,17 @@ public sealed class LoxoneBridgeActor : PluginActorBase
 {
     protected override string PluginId => "loxone";
 
+    // How this integration presents itself (see PluginManifest). Lists are built with
+    // `new List<T> { ... }` on purpose: never a collection expression in a cluster message.
+    public static readonly PluginManifest ManifestDefinition = new(
+        "Loxone",
+        "\U0001F7E9",
+        "Loxone Miniserver — relays, dimmers, light scenes, presence, smoke, Touch. Use the Add Miniserver wizard; you can add more than one.",
+        new List<PluginField>(),
+        new List<PluginAction>());
+
+    protected override PluginManifest Manifest => ManifestDefinition;
+
     public static Props Props(string brokerHost, int brokerPort, string baseTopic) =>
         Akka.Actor.Props.Create(() => new LoxoneBridgeActor(brokerHost, brokerPort, baseTopic));
 

@@ -4,6 +4,7 @@ using MongoDB.Bson.Serialization.Options;
 using MongoDB.Bson.Serialization.Serializers;
 using Vidar.Core.Capabilities;
 using Vidar.Core.Model;
+using Vidar.Core.Plugins;
 
 namespace Vidar.Host.Persistence;
 
@@ -102,6 +103,33 @@ public static class BsonClassMapRegistration
             {
                 cm.AutoMap();
                 cm.MapIdProperty(m => m.Id);
+                cm.SetIgnoreExtraElements(true);
+            });
+
+            BsonClassMap.RegisterClassMap<PluginManifestDocument>(cm =>
+            {
+                cm.AutoMap();
+                cm.MapIdProperty(d => d.Id);
+                cm.SetIgnoreExtraElements(true);
+            });
+
+            // The manifest records are immutable (constructor-mapped by AutoMap). Extra elements
+            // are ignored so a manifest persisted by a newer build still loads after a rollback.
+            BsonClassMap.RegisterClassMap<PluginManifest>(cm =>
+            {
+                cm.AutoMap();
+                cm.SetIgnoreExtraElements(true);
+            });
+
+            BsonClassMap.RegisterClassMap<PluginField>(cm =>
+            {
+                cm.AutoMap();
+                cm.SetIgnoreExtraElements(true);
+            });
+
+            BsonClassMap.RegisterClassMap<PluginAction>(cm =>
+            {
+                cm.AutoMap();
                 cm.SetIgnoreExtraElements(true);
             });
 

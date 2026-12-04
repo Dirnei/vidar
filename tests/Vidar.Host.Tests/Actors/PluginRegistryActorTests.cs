@@ -6,6 +6,7 @@ using NSubstitute;
 using Vidar.Core.Capabilities;
 using Vidar.Core.Messages;
 using Vidar.Core.Model;
+using Vidar.Core.Plugins;
 using Vidar.Host.Actors;
 using Vidar.Host.Persistence;
 
@@ -29,11 +30,12 @@ public sealed class PluginRegistryActorTests : TestKit
 
     private readonly IDeviceRepository _deviceRepo = Substitute.For<IDeviceRepository>();
     private readonly IApplicationConfigRepository _appRepo = Substitute.For<IApplicationConfigRepository>();
+    private readonly IPluginManifestRepository _manifestRepo = Substitute.For<IPluginManifestRepository>();
 
     public PluginRegistryActorTests() : base(TestConfig, "PluginRegistryActorTests") { }
 
     private IActorRef CreateActor() =>
-        Sys.ActorOf(PluginRegistryActor.Props(_deviceRepo, _appRepo));
+        Sys.ActorOf(PluginRegistryActor.Props(_deviceRepo, _appRepo, _manifestRepo));
 
     [Fact]
     public async Task RegisterPlugin_RespondsWithConfigAndRegistrations()
@@ -187,5 +189,64 @@ public sealed class PluginRegistryActorTests : TestKit
         registry.Tell(new RouteToPlugin("shelly", "test"));
         probe2.ExpectMsg<string>(s => s == "test");
         probe1.ExpectNoMsg(TimeSpan.FromMilliseconds(300));
+    }
+
+    [Fact]
+    public async Task RegisterPlugin_WithManifest_UpsertsIt()
+    {
+        _deviceRepo.GetAllAsync().Returns(new List<DeviceConfiguration>());
+        _appRepo.GetByIdAsync("shelly").Returns((ApplicationConfig?)null);
+        var manifest = new PluginManifest("Shelly", "S", "desc", new List<PluginField>(), new List<PluginAction>());
+
+        var registry = CreateActor();
+        registry.Tell(new RegisterPlugin("shelly", TestActor, manifest));
+        ExpectMsg<PluginRegistered>(TimeSpan.FromSeconds(5));
+
+        await _manifestRepo.Received(1).UpsertAsync("shelly", manifest);
+    }
+
+    [Fact]
+    public async Task RegisterPlugin_WithoutManifest_LeavesStoredManifestUntouched()
+    {
+        _deviceRepo.GetAllAsync().Returns(new List<DeviceConfiguration>());
+        _appRepo.GetByIdAsync("shelly").Returns((ApplicationConfig?)null);
+
+        var registry = CreateActor();
+        registry.Tell(new RegisterPlugin("shelly", TestActor));
+        ExpectMsg<PluginRegistered>(TimeSpan.FromSeconds(5));
+
+        await _manifestRepo.DidNotReceiveWithAnyArgs().UpsertAsync(default!, default!);
+    }
+
+    [Fact]
+    public void RouteToPlugin_ActionForUnregisteredPlugin_RepliesNotAvailable()
+    {
+        var registry = CreateActor();
+        registry.Tell(new RouteToPlugin("nonexistent",
+            new InvokePluginAction("add-device", new Dictionary<string, string>())));
+
+        var result = ExpectMsg<PluginActionResult>(TimeSpan.FromSeconds(3));
+        Assert.Equal(PluginActionOutcome.Error, result.Outcome);
+        Assert.Contains("not available", result.Message);
+    }
+
+    [Fact]
+    public async Task RouteToPlugin_ActionForRegisteredPlugin_ForwardsAndAskGetsReply()
+    {
+        _deviceRepo.GetAllAsync().Returns(new List<DeviceConfiguration>());
+        _appRepo.GetByIdAsync("shelly").Returns((ApplicationConfig?)null);
+
+        var registry = CreateActor();
+        var pluginProbe = CreateTestProbe();
+        registry.Tell(new RegisterPlugin("shelly", pluginProbe));
+        pluginProbe.ExpectMsg<PluginRegistered>();
+
+        var ask = registry.Ask<PluginActionResult>(new RouteToPlugin("shelly",
+            new InvokePluginAction("add-device", new Dictionary<string, string> { ["host"] = "10.0.0.1" })),
+            TimeSpan.FromSeconds(3));
+        pluginProbe.ExpectMsg<InvokePluginAction>(m => m.Values["host"] == "10.0.0.1");
+        pluginProbe.Reply(new PluginActionResult(PluginActionOutcome.Ok, "done"));
+
+        Assert.Equal("done", (await ask).Message);
     }
 }

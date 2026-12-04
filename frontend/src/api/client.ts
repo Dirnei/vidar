@@ -1,4 +1,4 @@
-import type { Room, Device, DiscoveredDevice, DeviceGroup, CommandPayload, ConfigurePayload, StateHistoryEntry, CommandHistoryEntry, Application, WebhookRoute, WebhookEventPage, ThresholdRule, ThresholdEventPage, DysonDevice, RoborockDevice, DreoDevice, LoxoneProbeResult, LoxoneAccount, LoxoneRoomMapping } from '../types';
+import type { Room, Device, DiscoveredDevice, DeviceGroup, CommandPayload, ConfigurePayload, StateHistoryEntry, CommandHistoryEntry, Application, PluginActionResult, WebhookRoute, WebhookEventPage, ThresholdRule, ThresholdEventPage, DysonDevice, RoborockDevice, DreoDevice, LoxoneProbeResult, LoxoneAccount, LoxoneRoomMapping } from '../types';
 
 const BASE = '/api';
 
@@ -109,15 +109,6 @@ export function getRoomGroups(roomId: string): Promise<DeviceGroup[]> {
   return request(`/rooms/${roomId}/groups`);
 }
 
-// --- Discover ---
-
-export function discoverShellyDevice(host: string): Promise<{ status: string; host: string; message?: string }> {
-  return request('/discover/shelly', {
-    method: 'POST',
-    body: JSON.stringify({ host }),
-  });
-}
-
 // --- History ---
 
 export function getDeviceStateHistory(id: string, skip = 0, limit = 20): Promise<StateHistoryEntry[]> {
@@ -140,6 +131,20 @@ export function getApplication(id: string): Promise<Application> {
 
 export function saveApplication(id: string, data: { enabled: boolean; settings: Record<string, string> }): Promise<void> {
   return request(`/applications/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+}
+
+// Runs any action an integration declares in its manifest (add a device by address, rescan, …).
+// Always resolves with an outcome + message to show: a request the host rejects (unknown action,
+// missing required input) is reported as an `error` outcome carrying the host's explanation.
+export async function invokeAction(appId: string, actionId: string, values: Record<string, string>): Promise<PluginActionResult> {
+  const res = await fetch(`${BASE}/applications/${encodeURIComponent(appId)}/actions/${encodeURIComponent(actionId)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ values }),
+  });
+  if (res.ok) return res.json() as Promise<PluginActionResult>;
+  const body = await res.json().catch(() => null) as { error?: string } | null;
+  return { outcome: 'error', message: body?.error ?? `Request failed (${res.status})` };
 }
 
 export function getWebhookRoutes(): Promise<WebhookRoute[]> {
@@ -226,24 +231,6 @@ export function roborockGetAccount(): Promise<{ connected: boolean; email?: stri
   return request('/roborock/account');
 }
 
-// --- Bambu ---
-
-export function discoverBambuDevice(host: string, accessCode: string): Promise<{ status: string; host: string; message?: string }> {
-  return request('/discover/bambu', {
-    method: 'POST',
-    body: JSON.stringify({ host, accessCode }),
-  });
-}
-
-// --- Samsung ---
-
-export function discoverSamsungDevice(host: string): Promise<{ status: string; host: string; message?: string }> {
-  return request('/discover/samsung', {
-    method: 'POST',
-    body: JSON.stringify({ host }),
-  });
-}
-
 // --- Dreo ---
 
 export function dreoLogin(email: string, password: string): Promise<DreoDevice[]> {
@@ -288,9 +275,4 @@ export function oauthAuthorize(integrationId: string): Promise<{ authorizeUrl: s
   return request(`/oauth/${integrationId}/authorize`);
 }
 
-// On-demand device rescan (no background polling) — the plugin surfaces newly-available devices
-// into discovery.
-export function rescanDevices(integrationId: string): Promise<void> {
-  return request(`/applications/${integrationId}/rescan`, { method: 'POST' });
-}
 

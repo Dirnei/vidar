@@ -13,7 +13,31 @@ namespace Vidar.Communication.Samsung;
 public sealed class SamsungBridgeActor : PluginActorBase
 {
     protected override string PluginId => "samsung";
+
+    // How this integration presents itself (see PluginManifest). Lists are built with
+    // `new List<T> { ... }` on purpose: never a collection expression in a cluster message.
+    public static readonly PluginManifest ManifestDefinition = new(
+        "Samsung TV",
+        "\U0001F4FA",
+        "Samsung Tizen Smart TVs over the local network. Add a TV by IP on the Setup page and accept the Allow prompt on the TV.",
+        new List<PluginField>(),
+        new List<PluginAction>
+        {
+            new("add-device", "Add Samsung TV by IP", PluginActionKind.AddDevice,
+                new List<PluginField>
+                {
+                    new("host", "TV IP", Placeholder: "TV IP (e.g. 192.168.1.60)", Required: true),
+                },
+                "Enter the TV's IP address. Your TV will show an Allow prompt — accept it with the remote to pair. It appears here once paired (this can take up to 30 seconds)."),
+        });
+
+    protected override PluginManifest Manifest => ManifestDefinition;
+
     public static Props Props() => Akka.Actor.Props.Create(() => new SamsungBridgeActor());
+
+    // Test seam: lets a test stand in for the real REST + pairing-WebSocket probe.
+    public static Props Props(Func<string, Task<ProbeResult>> probe) =>
+        Akka.Actor.Props.Create(() => new SamsungBridgeActor(probe));
 
     private readonly Dictionary<string, IActorRef> _children = new();   // deviceId(nativeId) -> child
     private readonly Dictionary<IActorRef, string> _childIds = new();
@@ -24,37 +48,36 @@ public sealed class SamsungBridgeActor : PluginActorBase
 
     private static readonly TimeSpan PairTimeout = TimeSpan.FromSeconds(30);
 
-    private sealed record ProbeResult(string Host, SamsungDeviceInfo? Info, string? Token, string? Error);
+    public sealed record ProbeResult(string Host, SamsungDeviceInfo? Info, string? Token, string? Error);
+
+    private readonly Func<string, Task<ProbeResult>> _probe;
 
     /// <summary>Sent by a device actor once it has reached its TV and knows what it is, so the
     /// bridge can publish the capability set that model actually supports.</summary>
     public sealed record SamsungCapabilitiesLearned(string NativeId, bool FrameTv);
 
-    public SamsungBridgeActor()
+    public SamsungBridgeActor() : this(ProbeAsync) { }
+
+    public SamsungBridgeActor(Func<string, Task<ProbeResult>> probe)
     {
+        _probe = probe;
+
         Receive<DeviceCommand>(cmd =>
         {
             if (_children.TryGetValue(cmd.NativeId, out var child)) child.Forward(cmd);
             else Log.Warning("No Samsung child for {NativeId}", cmd.NativeId);
         });
 
-        Receive<DiscoverSamsungDevice>(msg =>
-        {
-            Log.Info("Probing Samsung TV at {Host}", msg.Host);
-            ProbeAsync(msg.Host).PipeTo(Self,
-                failure: ex => new ProbeResult(msg.Host, null, null, ex.Message));
-        });
-
         Receive<ProbeResult>(r =>
         {
             if (r.Info is null)
             {
-                Log.Warning("Samsung probe of {Host} failed: {Error}", r.Host, r.Error ?? "no device info");
+                Log.Warning("Samsung add-device probe failed: {Error}", r.Error ?? "no device info");
                 return;
             }
             if (string.IsNullOrEmpty(r.Token))
             {
-                Log.Warning("Samsung probe of {Host} got no pairing token (was the on-TV Allow prompt accepted?)", r.Host);
+                Log.Warning("Samsung add-device probe got no pairing token (was the on-TV Allow prompt accepted?)");
                 return;
             }
 
@@ -72,7 +95,7 @@ public sealed class SamsungBridgeActor : PluginActorBase
                     ["name"] = name,
                     ["frameTv"] = r.Info.FrameTv ? "true" : "false",
                 });
-            Log.Info("Discovered Samsung TV {Name} ({NativeId}) at {Host}", name, nativeId, r.Host);
+            Log.Info("Discovered Samsung TV {Name} ({NativeId})", name, nativeId);
         });
 
         // A child reports what the TV turned out to be, once it has actually reached it. Announcing
@@ -97,6 +120,30 @@ public sealed class SamsungBridgeActor : PluginActorBase
     }
 
     // ── PluginActorBase overrides ───────────────────────────────────────────
+
+    // "add-device": pairing waits on a human accepting the on-TV Allow prompt (up to 30 s), so the
+    // asker is told `pending` as soon as the probe starts; the TV shows up in the discovered list
+    // once paired. Input values are not logged.
+    protected override void OnAction(InvokePluginAction action)
+    {
+        if (action.ActionId != "add-device")
+        {
+            base.OnAction(action);
+            return;
+        }
+
+        var host = action.Values.GetValueOrDefault("host", "").Trim();
+        if (host.Length == 0)
+        {
+            Sender.Tell(new PluginActionResult(PluginActionOutcome.Error, "TV IP is required"));
+            return;
+        }
+
+        Log.Info("Probing a Samsung TV (add-device)");
+        _probe(host).PipeTo(Self, failure: ex => new ProbeResult(host, null, null, ex.Message));
+        Sender.Tell(new PluginActionResult(PluginActionOutcome.Pending,
+            $"Connecting to the TV at {host}. Accept the Allow prompt on the TV with the remote; it will appear in the discovered list once paired."));
+    }
 
     protected override void OnPluginRegistered(bool enabled, Dictionary<string, string> settings,
         List<RegisterDeviceForPolling> registrations) => PublishStatus("running", _children.Count);

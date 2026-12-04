@@ -11,15 +11,19 @@ public sealed class PluginRegistryActor : ReceiveActor
     private readonly ILoggingAdapter _log = Context.GetLogger();
     private readonly IDeviceRepository _deviceRepo;
     private readonly IApplicationConfigRepository _appRepo;
+    private readonly IPluginManifestRepository _manifestRepo;
     private readonly Dictionary<string, IActorRef> _plugins = new();
 
-    public static Props Props(IDeviceRepository deviceRepo, IApplicationConfigRepository appRepo) =>
-        Akka.Actor.Props.Create(() => new PluginRegistryActor(deviceRepo, appRepo));
+    public static Props Props(IDeviceRepository deviceRepo, IApplicationConfigRepository appRepo,
+        IPluginManifestRepository manifestRepo) =>
+        Akka.Actor.Props.Create(() => new PluginRegistryActor(deviceRepo, appRepo, manifestRepo));
 
-    public PluginRegistryActor(IDeviceRepository deviceRepo, IApplicationConfigRepository appRepo)
+    public PluginRegistryActor(IDeviceRepository deviceRepo, IApplicationConfigRepository appRepo,
+        IPluginManifestRepository manifestRepo)
     {
         _deviceRepo = deviceRepo;
         _appRepo = appRepo;
+        _manifestRepo = manifestRepo;
 
         ReceiveAsync<RegisterPlugin>(HandleRegisterPlugin);
 
@@ -27,6 +31,10 @@ public sealed class PluginRegistryActor : ReceiveActor
         {
             if (_plugins.TryGetValue(msg.PluginId, out var plugin))
                 plugin.Forward(msg.Message);   // preserve original sender so Ask replies route back
+            else if (msg.Message is InvokePluginAction)
+                // An action is an Ask from the API: answer right away instead of letting the
+                // caller run into its timeout.
+                Sender.Tell(new PluginActionResult(PluginActionOutcome.Error, "integration is not available"));
             else
                 _log.Warning("RouteToPlugin for '{PluginId}' dropped — not registered", msg.PluginId);
         });
@@ -54,6 +62,20 @@ public sealed class PluginRegistryActor : ReceiveActor
 
         _plugins[msg.PluginId] = msg.PluginActor;
         Context.Watch(msg.PluginActor);
+
+        // Persist the manifest as last-known so the applications API can render the plugin while
+        // it is stopped. A registration without one (older worker) leaves the stored manifest alone.
+        if (msg.Manifest is not null)
+        {
+            try
+            {
+                await _manifestRepo.UpsertAsync(msg.PluginId, msg.Manifest);
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "Could not persist manifest of plugin '{PluginId}'", msg.PluginId);
+            }
+        }
 
         var config = await _appRepo.GetByIdAsync(msg.PluginId);
         var devices = await _deviceRepo.GetAllAsync();

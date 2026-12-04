@@ -24,7 +24,7 @@ public class PluginRegistryRouteTests : TestKit
         var plugin = Sys.ActorOf(akka => akka.Receive<CaptureSnapshot>((m, ctx) =>
             ctx.Sender.Tell(new SnapshotResult(new byte[] { 1, 2, 3 }))));
 
-        var registry = Sys.ActorOf(PluginRegistryActor.Props(deviceRepo, appRepo));
+        var registry = Sys.ActorOf(PluginRegistryActor.Props(deviceRepo, appRepo, Substitute.For<IPluginManifestRepository>()));
         registry.Tell(new RegisterPlugin("bambu", plugin));
 
         var reply = await registry.Ask<SnapshotResult>(

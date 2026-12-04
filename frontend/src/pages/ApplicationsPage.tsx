@@ -1,159 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { getApplications, getWebhookRoutes, saveApplication, dysonGetAccount, roborockGetAccount, dreoGetAccount, loxoneGetAccount, oauthAuthorize, rescanDevices } from '../api/client';
+import { getApplications, getWebhookRoutes, saveApplication, invokeAction, dysonGetAccount, roborockGetAccount, dreoGetAccount, loxoneGetAccount, oauthAuthorize } from '../api/client';
 import { subscribePluginHealth } from '../api/sse';
 import { useCoalescedReload } from '../utils/coalesce';
-import type { Application, WebhookRoute } from '../types';
+import type { Application, PluginAction, PluginActionResult, PluginField, WebhookRoute } from '../types';
+import { ManifestForm, initialValues, firstMissingRequired } from '../components/ManifestForm';
 import { DysonOnboardingWizard } from './DysonOnboardingPage';
 import { RoborockOnboardingWizard } from './RoborockOnboardingPage';
 import { DreoOnboardingWizard } from './DreoOnboardingPage';
 import { LoxoneOnboardingWizard, LoxoneRoomMappingSection } from './LoxoneOnboardingPage';
-
-// ---- Types ----
-
-interface FieldDef {
-  key: string;
-  label: string;
-  placeholder?: string;
-  type?: 'text' | 'password';
-  defaultValue?: string;
-}
-
-interface AppDef {
-  id: string;
-  name: string;
-  icon: string;
-  description: string;
-  fields: FieldDef[];
-}
-
-const APP_DEFS: AppDef[] = [
-  {
-    id: 'shelly',
-    name: 'Shelly',
-    icon: '\u{1F50C}',
-    description: 'HTTP-polled Shelly smart home devices. Discovery is manual via IP on the Setup page.',
-    fields: [],
-  },
-  {
-    id: 'zigbee2mqtt',
-    name: 'Zigbee2MQTT',
-    icon: '\u{1F4E1}',
-    description: 'Zigbee devices via Zigbee2MQTT bridge and MQTT broker.',
-    fields: [
-      { key: 'mqttHost', label: 'MQTT Broker Host', placeholder: 'e.g. 10.220.220.10', type: 'text' },
-      { key: 'mqttPort', label: 'MQTT Port', placeholder: '1883', defaultValue: '1883', type: 'text' },
-      { key: 'mqttUser', label: 'MQTT Username', placeholder: 'optional', type: 'text' },
-      { key: 'mqttPassword', label: 'MQTT Password', placeholder: 'optional', type: 'password' },
-      { key: 'baseTopic', label: 'Base Topic', placeholder: 'zigbee2mqtt', defaultValue: 'zigbee2mqtt', type: 'text' },
-    ],
-  },
-  {
-    id: 'unifi',
-    name: 'UniFi Network',
-    icon: '⬡',
-    description: 'Ubiquiti UniFi network devices and clients.',
-    fields: [
-      { key: 'host', label: 'Host / IP', placeholder: 'e.g. 192.168.1.1', type: 'text' },
-      { key: 'apiKey', label: 'API Key', placeholder: 'UniFi API key', type: 'password' },
-      { key: 'siteId', label: 'Site ID', placeholder: 'default', defaultValue: 'default', type: 'text' },
-      { key: 'pollIntervalSeconds', label: 'Poll Interval (seconds)', placeholder: '30', defaultValue: '30', type: 'text' },
-    ],
-  },
-  {
-    id: 'homeconnect',
-    name: 'Home Connect',
-    icon: '🏠',
-    description: 'Bosch/Siemens home appliances via Home Connect cloud API.',
-    fields: [
-      { key: 'clientId', label: 'Client ID', placeholder: 'Home Connect developer client ID', type: 'text' },
-      { key: 'clientSecret', label: 'Client Secret', placeholder: 'Home Connect client secret', type: 'password' },
-      { key: 'oauthAuthorizeEndpoint', label: 'Authorize Endpoint', placeholder: 'https://api.home-connect.com/security/oauth/authorize', defaultValue: 'https://api.home-connect.com/security/oauth/authorize', type: 'text' },
-      { key: 'oauthTokenEndpoint', label: 'Token Endpoint', placeholder: 'https://api.home-connect.com/security/oauth/token', defaultValue: 'https://api.home-connect.com/security/oauth/token', type: 'text' },
-      { key: 'oauthScopes', label: 'Scopes', placeholder: 'IdentifyAppliance Monitor Settings Control', defaultValue: 'IdentifyAppliance Monitor Settings Control', type: 'text' },
-    ],
-  },
-  {
-    id: 'e3dc',
-    name: 'E3/DC S10',
-    icon: '⚡',
-    description: 'E3/DC S10 home energy storage system via RSCP protocol.',
-    fields: [
-      { key: 'host', label: 'E3DC IP Address', type: 'text' },
-      { key: 'port', label: 'RSCP Port', type: 'text' },
-      { key: 'user', label: 'E3DC Username', type: 'text' },
-      { key: 'password', label: 'E3DC Password', type: 'password' },
-      { key: 'rscpKey', label: 'RSCP Encryption Key', type: 'password' },
-      { key: 'pollingInterval', label: 'Polling Interval (seconds)', type: 'text' },
-    ],
-  },
-  {
-    id: 'dyson',
-    name: 'Dyson',
-    icon: '\u{1F300}',
-    description: 'Dyson Connected devices via Dyson cloud account. Use the Connect wizard to authenticate and add your fans and purifiers.',
-    fields: [],
-  },
-  {
-    id: 'roborock',
-    name: 'Roborock',
-    icon: '\u{1F9F9}',
-    description: 'Roborock vacuums via your Roborock account. Use the Connect wizard to sign in; control runs locally with the cloud used once to pair.',
-    fields: [],
-  },
-  {
-    id: 'bambu',
-    name: 'Bambu Lab',
-    icon: '\u{1F5A8}\u{FE0F}',
-    description: 'Bambu Lab 3D printers over local MQTT (LAN Mode). Add a printer by IP + access code on the Setup page.',
-    fields: [],
-  },
-  {
-    id: 'samsung',
-    name: 'Samsung TV',
-    icon: '\u{1F4FA}',
-    description: 'Samsung Tizen Smart TVs over the local network. Add a TV by IP on the Setup page and accept the Allow prompt on the TV.',
-    fields: [],
-  },
-  {
-    id: 'dreo',
-    name: 'Dreo',
-    icon: '\u{1F4A8}',
-    description: 'Dreo smart ceiling fans via your Dreo account. Use the Connect wizard to sign in.',
-    fields: [],
-  },
-  {
-    id: 'loxone',
-    name: 'Loxone',
-    icon: '\u{1F7E9}',
-    description: 'Loxone Miniserver — relays, dimmers, light scenes, presence, smoke, Touch. Use the Add Miniserver wizard; you can add more than one.',
-    fields: [],
-  },
-  {
-    id: 'spotify',
-    name: 'Spotify',
-    icon: '\u{1F3B5}',
-    description: 'Control Spotify playback and route it to any Spotify Connect device (speakers, Echo, a Loxone audio device, …). Register a Spotify Developer app, enter its credentials, then Authorize. Requires Spotify Premium.',
-    fields: [
-      { key: 'clientId', label: 'Client ID', placeholder: 'Spotify app client ID', type: 'text' },
-      { key: 'clientSecret', label: 'Client Secret', placeholder: 'Spotify app client secret', type: 'password' },
-      { key: 'oauthScopes', label: 'Scopes', placeholder: 'user-read-playback-state user-modify-playback-state user-read-currently-playing', defaultValue: 'user-read-playback-state user-modify-playback-state user-read-currently-playing', type: 'text' },
-    ],
-  },
-  {
-    id: 'ecowitt',
-    name: 'Ecowitt Weather',
-    icon: '\u{1F326}\u{FE0F}',
-    description: 'Ecowitt weather station via the gateway’s native MQTT publications on EMQX. Point the gateway at EMQX with a matching topic, then set the connection here.',
-    fields: [
-      { key: 'mqttHost', label: 'MQTT Broker Host', placeholder: 'emqx', defaultValue: 'emqx', type: 'text' },
-      { key: 'mqttPort', label: 'MQTT Port', placeholder: '1883', defaultValue: '1883', type: 'text' },
-      { key: 'mqttUser', label: 'MQTT Username', placeholder: 'optional', type: 'text' },
-      { key: 'mqttPassword', label: 'MQTT Password', placeholder: 'optional', type: 'password' },
-      { key: 'topic', label: 'Base Topic', placeholder: 'ecowitt', defaultValue: 'ecowitt', type: 'text' },
-      { key: 'staleAfterSeconds', label: 'Stale After (seconds)', placeholder: '300', defaultValue: '300', type: 'text' },
-    ],
-  },
-];
 
 // ---- Status colors ----
 
@@ -265,20 +119,6 @@ const fieldLabelStyle: React.CSSProperties = {
   marginBottom: 5,
 };
 
-const fieldInputStyle: React.CSSProperties = {
-  background: 'var(--bg-surface)',
-  border: '1px solid var(--border-default)',
-  borderRadius: 'var(--radius-sm)',
-  padding: '9px 13px',
-  color: 'var(--text-primary)',
-  fontFamily: 'var(--font-body)',
-  fontSize: 14,
-  outline: 'none',
-  transition: 'border-color 0.15s, box-shadow 0.15s',
-  width: '100%',
-  boxSizing: 'border-box' as const,
-};
-
 const actionsRowStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
@@ -298,18 +138,15 @@ const dysonLinkStyle: React.CSSProperties = {
 
 // ---- Helpers ----
 
-function handleFocus(e: React.FocusEvent<HTMLInputElement>) {
-  e.currentTarget.style.borderColor = 'var(--accent-primary)';
-  e.currentTarget.style.boxShadow = '0 0 0 3px color-mix(in srgb, var(--accent-primary) 20%, transparent)';
-}
+// Shown for an integration whose manifest declares no icon.
+const FALLBACK_ICON = '\u{1F4E6}';
 
-function handleBlur(e: React.FocusEvent<HTMLInputElement>) {
-  e.currentTarget.style.borderColor = 'var(--border-default)';
-  e.currentTarget.style.boxShadow = 'none';
-}
-
-function getAppDef(id: string): AppDef | undefined {
-  return APP_DEFS.find(d => d.id === id);
+function outcomeColor(outcome: PluginActionResult['outcome']): string {
+  switch (outcome) {
+    case 'ok': return 'var(--accent-green)';
+    case 'pending': return 'var(--accent-blue)';
+    case 'error': return 'var(--accent-red)';
+  }
 }
 
 // ---- Toggle Switch ----
@@ -419,27 +256,27 @@ function WebhookUrlRow({ route }: { route: WebhookRoute }) {
 
 interface ApplicationCardProps {
   app: Application;
-  def: AppDef | undefined;
   webhookRoutes: WebhookRoute[];
   onSaved: () => void;
 }
 
-const EMPTY_FIELDS: FieldDef[] = [];
+const EMPTY_FIELDS: PluginField[] = [];
 
-function ApplicationCard({ app, def, webhookRoutes, onSaved }: ApplicationCardProps) {
-  const fields = def?.fields ?? EMPTY_FIELDS;
-  const icon = def?.icon ?? '\u{1F4E6}';
-  const description = def?.description ?? '';
+// Everything the card shows about an integration — name, icon, description, settings fields and
+// action buttons — comes from the manifest the integration declares.
+function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) {
+  const fields = app.manifest?.settings ?? EMPTY_FIELDS;
+  const icon = app.manifest?.icon || FALLBACK_ICON;
+  const description = app.manifest?.description ?? '';
+  const generalActions = (app.manifest?.actions ?? []).filter(a => a.kind === 'general');
 
   const [enabled, setEnabled] = useState(app.enabled);
-  const [settings, setSettings] = useState<Record<string, string>>(() => {
-    const defaults: Record<string, string> = {};
-    for (const f of fields) {
-      defaults[f.key] = app.settings?.[f.key] ?? f.defaultValue ?? '';
-    }
-    return defaults;
-  });
-  const [showPassword, setShowPassword] = useState<Record<string, boolean>>({});
+  const [settings, setSettings] = useState<Record<string, string>>(() => initialValues(fields, app.settings));
+  // General actions: which one is asking for its inputs, which one is running, and the last result.
+  const [openAction, setOpenAction] = useState<PluginAction | null>(null);
+  const [actionValues, setActionValues] = useState<Record<string, string>>({});
+  const [runningAction, setRunningAction] = useState<string | null>(null);
+  const [actionResult, setActionResult] = useState<PluginActionResult | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -480,11 +317,7 @@ function ApplicationCard({ app, def, webhookRoutes, onSaved }: ApplicationCardPr
   // Sync when app data reloads
   useEffect(() => {
     setEnabled(app.enabled);
-    const next: Record<string, string> = {};
-    for (const f of fields) {
-      next[f.key] = app.settings?.[f.key] ?? f.defaultValue ?? '';
-    }
-    setSettings(next);
+    setSettings(initialValues(fields, app.settings));
   }, [app, fields]);
 
   async function handleSave(overrides?: { enabled?: boolean }) {
@@ -511,6 +344,31 @@ function ApplicationCard({ app, def, webhookRoutes, onSaved }: ApplicationCardPr
     handleSave({ enabled: value });
   }
 
+  async function runAction(action: PluginAction, values: Record<string, string>) {
+    setRunningAction(action.id);
+    setActionResult(null);
+    try {
+      const result = await invokeAction(app.id, action.id, values);
+      setActionResult(result);
+      if (result.outcome !== 'error') setOpenAction(null);
+    } catch (e) {
+      setActionResult({ outcome: 'error', message: e instanceof Error ? e.message : `${action.label} failed` });
+    } finally {
+      setRunningAction(null);
+    }
+  }
+
+  // An action without inputs runs on click; one with inputs asks for them first.
+  function handleActionClick(action: PluginAction) {
+    if (action.inputs.length === 0) {
+      void runAction(action, {});
+      return;
+    }
+    setActionResult(null);
+    setActionValues(initialValues(action.inputs));
+    setOpenAction(prev => (prev?.id === action.id ? null : action));
+  }
+
   const sColor = statusColor(app.status);
 
   return (
@@ -518,7 +376,7 @@ function ApplicationCard({ app, def, webhookRoutes, onSaved }: ApplicationCardPr
       {/* Header */}
       <div style={cardHeaderStyle}>
         <span style={{ fontSize: 22, lineHeight: 1 }}>{icon}</span>
-        <div style={cardTitleStyle}>{def?.name ?? app.name}</div>
+        <div style={cardTitleStyle}>{app.manifest?.displayName || app.name}</div>
         <span style={typeBadgeStyle}>{app.type}</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
           <span style={statusDotStyle(sColor)} />
@@ -534,6 +392,11 @@ function ApplicationCard({ app, def, webhookRoutes, onSaved }: ApplicationCardPr
       {description && (
         <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8 }}>{description}</div>
       )}
+
+      {/* Account wizards (Dyson, Roborock, Dreo, Loxone) and the Spotify Authorize button further
+          down are the only integration-specific branches left on this page. They are multi-step
+          flows a manifest cannot describe yet; they move out with the `host-vendor-extraction`
+          change. */}
 
       {/* Dyson account status */}
       {app.id === 'dyson' && dysonAccount?.connected && (
@@ -691,49 +554,8 @@ function ApplicationCard({ app, def, webhookRoutes, onSaved }: ApplicationCardPr
           </button>
 
           {expanded && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 14 }}>
-              {fields.map(field => {
-                const isPassword = field.type === 'password';
-                const visible = showPassword[field.key] ?? false;
-                return (
-                  <div key={field.key}>
-                    <label style={fieldLabelStyle}>{field.label}</label>
-                    <div style={{ position: 'relative' }}>
-                      <input
-                        type={isPassword && !visible ? 'password' : 'text'}
-                        value={settings[field.key] ?? ''}
-                        onChange={e => setSettings(prev => ({ ...prev, [field.key]: e.target.value }))}
-                        placeholder={field.placeholder}
-                        style={fieldInputStyle}
-                        onFocus={handleFocus}
-                        onBlur={handleBlur}
-                        autoComplete={isPassword ? 'new-password' : 'off'}
-                      />
-                      {isPassword && (
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword(prev => ({ ...prev, [field.key]: !visible }))}
-                          style={{
-                            position: 'absolute',
-                            right: 10,
-                            top: '50%',
-                            transform: 'translateY(-50%)',
-                            background: 'none',
-                            border: 'none',
-                            cursor: 'pointer',
-                            fontSize: 13,
-                            color: 'var(--text-muted)',
-                            padding: '0 4px',
-                            fontFamily: 'var(--font-body)',
-                          }}
-                        >
-                          {visible ? 'hide' : 'show'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+            <div style={{ marginTop: 14 }}>
+              <ManifestForm fields={fields} values={settings} onChange={setSettings} />
             </div>
           )}
         </>
@@ -759,78 +581,121 @@ function ApplicationCard({ app, def, webhookRoutes, onSaved }: ApplicationCardPr
             Saved
           </span>
         )}
-        {app.id === 'dyson' && (
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => setShowDysonWizard(true)}
-            style={{ marginLeft: 'auto' }}
-          >
-            Connect account
-          </button>
-        )}
-        {app.id === 'roborock' && (
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => setShowRoborockWizard(true)}
-            style={{ marginLeft: 'auto' }}
-          >
-            Connect account
-          </button>
-        )}
-        {app.id === 'dreo' && (
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => setShowDreoWizard(true)}
-            style={{ marginLeft: 'auto' }}
-          >
-            Connect account
-          </button>
-        )}
-        {app.id === 'loxone' && (
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => setShowLoxoneWizard(true)}
-            style={{ marginLeft: 'auto' }}
-          >
-            Add Miniserver
-          </button>
-        )}
-        {app.id === 'spotify' && (
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={async () => {
-              try {
-                const { authorizeUrl } = await oauthAuthorize('spotify');
-                window.open(authorizeUrl, '_blank', 'noopener');
-              } catch (e) {
-                setSaveError(e instanceof Error ? e.message : 'Authorize failed');
-              }
-            }}
-            style={{ marginLeft: 'auto' }}
-          >
-            Authorize
-          </button>
-        )}
-        {app.id === 'spotify' && (
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={async () => {
-              try { await rescanDevices('spotify'); }
-              catch (e) { setSaveError(e instanceof Error ? e.message : 'Rescan failed'); }
-            }}
-            style={{ marginLeft: 8 }}
-            title="Ask Spotify for currently-available devices and add new ones to Setup"
-          >
-            Rescan devices
-          </button>
-        )}
+        {/* Right-hand group: integration-specific launchers, then the manifest's general actions */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginLeft: 'auto' }}>
+          {app.id === 'dyson' && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowDysonWizard(true)}
+            >
+              Connect account
+            </button>
+          )}
+          {app.id === 'roborock' && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowRoborockWizard(true)}
+            >
+              Connect account
+            </button>
+          )}
+          {app.id === 'dreo' && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowDreoWizard(true)}
+            >
+              Connect account
+            </button>
+          )}
+          {app.id === 'loxone' && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowLoxoneWizard(true)}
+            >
+              Add Miniserver
+            </button>
+          )}
+          {app.id === 'spotify' && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={async () => {
+                try {
+                  const { authorizeUrl } = await oauthAuthorize('spotify');
+                  window.open(authorizeUrl, '_blank', 'noopener');
+                } catch (e) {
+                  setSaveError(e instanceof Error ? e.message : 'Authorize failed');
+                }
+              }}
+            >
+              Authorize
+            </button>
+          )}
+          {generalActions.map(action => (
+            <button
+              key={action.id}
+              type="button"
+              className="btn-secondary"
+              disabled={runningAction !== null}
+              onClick={() => handleActionClick(action)}
+              style={{ opacity: runningAction !== null ? 0.6 : 1 }}
+              title={action.description ?? undefined}
+              aria-expanded={action.inputs.length > 0 ? openAction?.id === action.id : undefined}
+            >
+              {runningAction === action.id ? 'Working…' : action.label}
+            </button>
+          ))}
+        </div>
       </div>
+
+      {/* Inputs of a general action that asks for some before it runs */}
+      {openAction && (
+        <div style={{
+          marginTop: 14,
+          padding: '14px 16px',
+          border: '1px solid var(--border-default)',
+          borderRadius: 'var(--radius-sm)',
+          background: 'var(--bg-surface)',
+        }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginBottom: openAction.description ? 4 : 12 }}>
+            {openAction.label}
+          </div>
+          {openAction.description && (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>{openAction.description}</div>
+          )}
+          <ManifestForm
+            fields={openAction.inputs}
+            values={actionValues}
+            onChange={setActionValues}
+            disabled={runningAction !== null}
+          />
+          <div style={{ ...actionsRowStyle, marginTop: 14 }}>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={runningAction !== null || !!firstMissingRequired(openAction.inputs, actionValues)}
+              style={{ opacity: runningAction !== null || firstMissingRequired(openAction.inputs, actionValues) ? 0.6 : 1 }}
+              onClick={() => runAction(openAction, actionValues)}
+            >
+              {runningAction === openAction.id ? 'Working…' : openAction.label}
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => setOpenAction(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Result of the last action, styled by outcome */}
+      {actionResult && (
+        <div role="status" style={{ fontSize: 13, color: outcomeColor(actionResult.outcome), marginTop: 12 }}>
+          {actionResult.message}
+        </div>
+      )}
 
       {/* Dyson onboarding wizard */}
       {showDysonWizard && (
@@ -943,7 +808,7 @@ export function ApplicationsPage() {
         <>
           <div style={sectionLabelStyle}>Providers</div>
           {providers.map(app => (
-            <ApplicationCard key={app.id} app={app} def={getAppDef(app.id)} webhookRoutes={webhookRoutes.filter(r => r.integrationId === app.id)} onSaved={load} />
+            <ApplicationCard key={app.id} app={app} webhookRoutes={webhookRoutes.filter(r => r.integrationId === app.id)} onSaved={load} />
           ))}
         </>
       )}
@@ -952,7 +817,7 @@ export function ApplicationsPage() {
         <>
           <div style={sectionLabelStyle}>Consumers</div>
           {consumers.map(app => (
-            <ApplicationCard key={app.id} app={app} def={getAppDef(app.id)} webhookRoutes={webhookRoutes.filter(r => r.integrationId === app.id)} onSaved={load} />
+            <ApplicationCard key={app.id} app={app} webhookRoutes={webhookRoutes.filter(r => r.integrationId === app.id)} onSaved={load} />
           ))}
         </>
       )}

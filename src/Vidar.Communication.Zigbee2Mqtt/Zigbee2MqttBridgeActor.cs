@@ -17,6 +17,24 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
 {
     protected override string PluginId => "zigbee2mqtt";
 
+    // How this integration presents itself (see PluginManifest). Lists are built with
+    // `new List<T> { ... }` on purpose: never a collection expression in a cluster message.
+    public static readonly PluginManifest ManifestDefinition = new(
+        "Zigbee2MQTT",
+        "\U0001F4E1",
+        "Zigbee devices via Zigbee2MQTT bridge and MQTT broker.",
+        new List<PluginField>
+        {
+            new("mqttHost", "MQTT Broker Host", Placeholder: "e.g. 10.220.220.10"),
+            new("mqttPort", "MQTT Port", Placeholder: "1883", DefaultValue: "1883"),
+            new("mqttUser", "MQTT Username", Placeholder: "optional"),
+            new("mqttPassword", "MQTT Password", PluginFieldType.Password, Placeholder: "optional"),
+            new("baseTopic", "Base Topic", Placeholder: "zigbee2mqtt", DefaultValue: "zigbee2mqtt"),
+        },
+        new List<PluginAction>());
+
+    protected override PluginManifest Manifest => ManifestDefinition;
+
     private readonly IMaterializer _materializer;
     private readonly Zigbee2MqttConfig _defaultConfig;
     private Zigbee2MqttConfig _config;

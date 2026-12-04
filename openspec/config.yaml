@@ -7,8 +7,12 @@ context: |
   Architecture: one worker service per device integration (src/Vidar.Communication.*),
   communicating over MQTT; cloud-only devices get a *2mqtt sidecar, local devices
   connect natively. New integrations follow a fixed onboarding convention
-  (worker + PluginActorBase + Discover -> DiscoveryManager -> accept -> child actor
-  + frontend onboarding wizard).
+  (worker + PluginActorBase + Discover -> DiscoveryManager -> accept -> child actor).
+  A plugin describes itself with a manifest (PluginActorBase.Manifest: display name, icon,
+  description, settings fields, actions); the host and the frontend render it and hold no
+  per-integration list. Adding a device by address is a manifest action of kind AddDevice
+  handled in the worker's OnAction, not a host endpoint or a hand-written frontend form.
+  Only multi-step account flows still need a frontend onboarding wizard.
   Conventions: conventional commits, linear git history, tests in tests/ mirroring src/.
 
 # Per-artifact rules (optional)

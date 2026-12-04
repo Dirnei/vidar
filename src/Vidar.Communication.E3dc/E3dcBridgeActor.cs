@@ -29,6 +29,25 @@ public sealed class E3dcBridgeActor : PluginActorBase
 
     protected override string PluginId => "e3dc";
 
+    // How this integration presents itself (see PluginManifest). Lists are built with
+    // `new List<T> { ... }` on purpose: never a collection expression in a cluster message.
+    public static readonly PluginManifest ManifestDefinition = new(
+        "E3/DC S10",
+        "\u26A1",
+        "E3/DC S10 home energy storage system via RSCP protocol.",
+        new List<PluginField>
+        {
+            new("host", "E3DC IP Address"),
+            new("port", "RSCP Port"),
+            new("user", "E3DC Username"),
+            new("password", "E3DC Password", PluginFieldType.Password),
+            new("rscpKey", "RSCP Encryption Key", PluginFieldType.Password),
+            new("pollingInterval", "Polling Interval (seconds)"),
+        },
+        new List<PluginAction>());
+
+    protected override PluginManifest Manifest => ManifestDefinition;
+
     public static Props Props() =>
         Akka.Actor.Props.Create(() => new E3dcBridgeActor());
 

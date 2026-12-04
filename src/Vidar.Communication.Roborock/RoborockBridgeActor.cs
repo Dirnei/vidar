@@ -11,6 +11,17 @@ public sealed class RoborockBridgeActor : PluginActorBase
 {
     protected override string PluginId => "roborock";
 
+    // How this integration presents itself (see PluginManifest). Lists are built with
+    // `new List<T> { ... }` on purpose: never a collection expression in a cluster message.
+    public static readonly PluginManifest ManifestDefinition = new(
+        "Roborock",
+        "\U0001F9F9",
+        "Roborock vacuums via your Roborock account. Use the Connect wizard to sign in; control runs locally with the cloud used once to pair.",
+        new List<PluginField>(),
+        new List<PluginAction>());
+
+    protected override PluginManifest Manifest => ManifestDefinition;
+
     public static Props Props(string brokerHost, int brokerPort, string baseTopic) =>
         Akka.Actor.Props.Create(() => new RoborockBridgeActor(brokerHost, brokerPort, baseTopic));
 

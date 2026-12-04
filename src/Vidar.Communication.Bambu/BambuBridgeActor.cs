@@ -14,7 +14,31 @@ namespace Vidar.Communication.Bambu;
 public sealed class BambuBridgeActor : PluginActorBase
 {
     protected override string PluginId => "bambu";
+
+    // How this integration presents itself (see PluginManifest). Lists are built with
+    // `new List<T> { ... }` on purpose: never a collection expression in a cluster message.
+    public static readonly PluginManifest ManifestDefinition = new(
+        "Bambu Lab",
+        "\U0001F5A8\uFE0F",
+        "Bambu Lab 3D printers over local MQTT (LAN Mode). Add a printer by IP + access code on the Setup page.",
+        new List<PluginField>(),
+        new List<PluginAction>
+        {
+            new("add-device", "Add Bambu Printer by IP", PluginActionKind.AddDevice,
+                new List<PluginField>
+                {
+                    new("host", "Printer IP", Placeholder: "Printer IP (e.g. 192.168.1.50)", Required: true),
+                    new("accessCode", "Access code", Placeholder: "Access code (from printer LAN screen)", Secret: true, Required: true),
+                }),
+        });
+
+    protected override PluginManifest Manifest => ManifestDefinition;
+
     public static Akka.Actor.Props Props() => Akka.Actor.Props.Create(() => new BambuBridgeActor());
+
+    // Test seam: lets a test stand in for the real MQTT probe.
+    public static Akka.Actor.Props Props(Func<string, string, Task<ProbeResult>> probe) =>
+        Akka.Actor.Props.Create(() => new BambuBridgeActor(probe));
 
     private readonly Dictionary<string, IActorRef> _children = new();    // serial -> child
     private readonly Dictionary<IActorRef, string> _childSerials = new();
@@ -22,11 +46,25 @@ public sealed class BambuBridgeActor : PluginActorBase
 
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(15);
 
-    private sealed record ProbeResult(
-        string Host, string AccessCode, string? Serial, string? Model, string? ReportJson, string? Error);
+    // Hard ceiling for a whole probe (connect + waiting for the first report). It stays below the
+    // host's 20 s action timeout so the user gets the probe's own error instead of a generic
+    // "integration did not answer".
+    private static readonly TimeSpan ProbeDeadline = TimeSpan.FromSeconds(18);
 
-    public BambuBridgeActor()
+    // ReplyTo is whoever invoked the add-device action; it travels with the probe result so the
+    // answer is sent once the probe has actually finished.
+    public sealed record ProbeResult(
+        string Host, string AccessCode, string? Serial, string? Model, string? ReportJson, string? Error,
+        IActorRef? ReplyTo = null);
+
+    private readonly Func<string, string, Task<ProbeResult>> _probe;
+
+    public BambuBridgeActor() : this(ProbeAsync) { }
+
+    public BambuBridgeActor(Func<string, string, Task<ProbeResult>> probe)
     {
+        _probe = probe;
+
         Receive<DeviceCommand>(cmd =>
         {
             if (_children.TryGetValue(cmd.NativeId, out var child)) child.Forward(cmd);
@@ -39,32 +77,29 @@ public sealed class BambuBridgeActor : PluginActorBase
             else Sender.Tell(new SnapshotResult(null));
         });
 
-        // Add-by-IP discovery: probe the printer off the actor thread, deliver the result as a message.
-        Receive<DiscoverBambuDevice>(msg =>
-        {
-            Log.Info("Probing Bambu printer at {Host}", msg.Host);
-            ProbeAsync(msg.Host, msg.AccessCode).PipeTo(Self,
-                failure: ex => new ProbeResult(msg.Host, msg.AccessCode, null, null, null, ex.Message));
-        });
-
         Receive<ProbeResult>(r =>
         {
             if (r.Serial is null || r.ReportJson is null)
             {
-                Log.Warning("Bambu probe of {Host} failed: {Error}", r.Host, r.Error ?? "no report");
+                var error = r.Error ?? "no report";
+                Log.Warning("Bambu add-device probe failed: {Error}", error);
+                r.ReplyTo?.Tell(new PluginActionResult(PluginActionOutcome.Error,
+                    $"Could not add the printer at {r.Host}: {error}"));
                 return;
             }
 
             var deviceId = GetDeviceId(r.Serial) ?? Guid.NewGuid();
+            var name = string.IsNullOrEmpty(r.Model) ? r.Serial : $"{r.Model} ({r.Serial})";
             Discover(deviceId, r.Serial, BambuStateMapper.BuildCapabilities(r.ReportJson), new Dictionary<string, string>
             {
                 ["serial"] = r.Serial,
                 ["host"] = r.Host,
                 ["accessCode"] = r.AccessCode,
                 ["model"] = r.Model ?? "",
-                ["name"] = string.IsNullOrEmpty(r.Model) ? r.Serial : $"{r.Model} ({r.Serial})",
+                ["name"] = name,
             });
-            Log.Info("Discovered Bambu printer {Serial} at {Host}", r.Serial, r.Host);
+            Log.Info("Discovered Bambu printer {Serial}", r.Serial);
+            r.ReplyTo?.Tell(new PluginActionResult(PluginActionOutcome.Ok, $"Printer {name} found at {r.Host}"));
         });
 
         Receive<Terminated>(t =>
@@ -77,6 +112,31 @@ public sealed class BambuBridgeActor : PluginActorBase
     }
 
     // ── PluginActorBase overrides ───────────────────────────────────────────
+
+    // "add-device": probe the printer off the actor thread and answer the asker when the probe
+    // completes. Neither input is logged — the access code is a secret.
+    protected override void OnAction(InvokePluginAction action)
+    {
+        if (action.ActionId != "add-device")
+        {
+            base.OnAction(action);
+            return;
+        }
+
+        var host = action.Values.GetValueOrDefault("host", "").Trim();
+        var accessCode = action.Values.GetValueOrDefault("accessCode", "").Trim();
+        if (host.Length == 0 || accessCode.Length == 0)
+        {
+            Sender.Tell(new PluginActionResult(PluginActionOutcome.Error, "Printer IP and access code are required"));
+            return;
+        }
+
+        var replyTo = Sender;
+        Log.Info("Probing a Bambu printer (add-device)");
+        _probe(host, accessCode).PipeTo(Self,
+            success: r => r with { ReplyTo = replyTo },
+            failure: ex => new ProbeResult(host, accessCode, null, null, null, ex.Message, replyTo));
+    }
 
     protected override void OnPluginRegistered(bool enabled, Dictionary<string, string> settings,
         List<RegisterDeviceForPolling> registrations)
@@ -151,22 +211,28 @@ public sealed class BambuBridgeActor : PluginActorBase
             return Task.CompletedTask;
         };
 
+        using var deadline = new CancellationTokenSource(ProbeDeadline);
         try
         {
-            var connect = await client.ConnectAsync(BambuMqttOptions.Build(host, 8883, accessCode));
+            var connect = await client.ConnectAsync(BambuMqttOptions.Build(host, 8883, accessCode), deadline.Token);
             if (connect.ResultCode != MqttClientConnectResultCode.Success)
                 return new ProbeResult(host, accessCode, null, null, null, $"connect failed: {connect.ResultCode}");
 
             await client.SubscribeAsync(new MqttTopicFilterBuilder()
-                .WithTopic("device/+/report").WithAtMostOnceQoS().Build());
+                .WithTopic("device/+/report").WithAtMostOnceQoS().Build(), deadline.Token);
 
-            var done = await Task.WhenAny(tcs.Task, Task.Delay(ProbeTimeout));
+            var done = await Task.WhenAny(tcs.Task, Task.Delay(ProbeTimeout, deadline.Token));
             if (done != tcs.Task)
                 return new ProbeResult(host, accessCode, null, null, null,
                     "no report received (is the printer in LAN Mode and the access code correct?)");
 
             var (serial, report) = await tcs.Task;
             return new ProbeResult(host, accessCode, serial, null, report, null);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            return new ProbeResult(host, accessCode, null, null, null,
+                "the printer did not answer in time (check the IP address and that it is powered on)");
         }
         finally
         {
