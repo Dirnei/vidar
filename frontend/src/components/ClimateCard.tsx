@@ -3,10 +3,13 @@ import type { Device } from '../types';
 import { ProgressBar } from './ProgressBar';
 import { CapabilityIcon } from './CapabilityIcon';
 import { EnumPicker } from './EnumPicker';
+import { byType } from '../cards/registry';
 
-// One consolidated view of a Loxone room controller: the room's actual temperature next to the
+// One consolidated view of a thermostat or room controller of any integration, bound to capability
+// types (`temperature`, `climate.target_temperature`, `climate.mode`, `climate.valve`) and commanded
+// under the device's own keys: the room's actual temperature next to the
 // setpoint it's being driven toward, the operating mode driving it, and the valve position that
-// mode produces — mirroring the app's other rich control cards (VacuumCard, BambuPrinterCard).
+// mode produces — mirroring the app's other rich control cards (VacuumCard, MediaPlayerCard).
 
 interface Props {
   device: Device;
@@ -43,23 +46,26 @@ const stepBtnStyle: React.CSSProperties = {
 };
 
 export function ClimateCard({ device, state, cmd }: Props) {
-  const targetCap = device.capabilities.find(c => c.key === 'target_temp');
+  const targetCap = byType(device, 'climate.target_temperature');
   if (!targetCap) return null;
+  const targetKey = targetCap.key;
 
-  const modeCap = device.capabilities.find(c => c.key === 'climate_mode');
-  const hasCurrentTemp = device.capabilities.some(c => c.key === 'temperature');
-  const hasValve = device.capabilities.some(c => c.key === 'valve');
+  const modeCap = byType(device, 'climate.mode');
+  const currentCap = byType(device, 'temperature');
+  const valveCap = byType(device, 'climate.valve');
+  const hasCurrentTemp = !!currentCap;
+  const hasValve = !!valveCap;
 
   const min = targetCap.min ?? 5;
   const max = targetCap.max ?? 30;
-  const current = num(state['temperature']);
-  const target = num(state['target_temp']) ?? min;
-  const modeVal = num(state['climate_mode']);
-  const valve = num(state['valve']);
+  const current = currentCap ? num(state[currentCap.key]) : null;
+  const target = num(state[targetKey]) ?? min;
+  const modeVal = modeCap ? num(state[modeCap.key]) : null;
+  const valve = valveCap ? num(state[valveCap.key]) : null;
 
   function step(delta: number) {
     const next = Math.round(Math.max(min, Math.min(max, target + delta)) * 2) / 2;
-    if (next !== target) cmd('target_temp', next);
+    if (next !== target) cmd(targetKey, next);
   }
 
   return (
@@ -132,7 +138,7 @@ export function ClimateCard({ device, state, cmd }: Props) {
                 options={modeCap.options}
                 value={modeVal ?? undefined}
                 accent="var(--accent-primary)"
-                onChange={v => cmd('climate_mode', v)}
+                onChange={v => cmd(modeCap.key, v)}
               />
             </div>
           )}

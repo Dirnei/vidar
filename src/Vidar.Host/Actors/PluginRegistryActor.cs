@@ -39,6 +39,9 @@ public sealed class PluginRegistryActor : ReceiveActor
             else if (msg.Message is CaptureSnapshot)
                 // Same for a snapshot: no plugin, no image.
                 Sender.Tell(new SnapshotResult(null, "integration is not available"));
+            else if (msg.Message is GetUiAsset asset)
+                // And for a UI asset: the asker learns at once that it cannot be had.
+                Sender.Tell(new UiAssetChunk(asset.Asset, Array.Empty<byte>(), 0, "", false));
             else
                 _log.Warning("RouteToPlugin for '{PluginId}' dropped — not registered", msg.PluginId);
         });

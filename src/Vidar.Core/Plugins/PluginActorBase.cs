@@ -54,6 +54,68 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
     // collection expression — see PluginManifest.
     protected virtual PluginManifest Manifest => PluginManifest.Default(PluginId);
 
+    /// <summary>Size of one <see cref="UiAssetChunk"/>; well below the default remoting frame.</summary>
+    public const int UiAssetChunkSize = 48 * 1024;
+
+    // Embedded UI assets of this plugin's assembly by asset name, read once on first use.
+    private Dictionary<string, (byte[] Data, string Version)>? _uiAssets;
+
+    private Dictionary<string, (byte[] Data, string Version)> UiAssets => _uiAssets ??= LoadUiAssets();
+
+    // A UI asset is a manifest resource named "ui.<asset>" in the assembly of the concrete plugin
+    // (csproj: <EmbeddedResource Include="ui/dist/card.js" LogicalName="ui.card.js" />). Its
+    // version is the first 16 hex characters of the SHA-256 of its content.
+    private Dictionary<string, (byte[] Data, string Version)> LoadUiAssets()
+    {
+        const string prefix = "ui.";
+        var assets = new Dictionary<string, (byte[] Data, string Version)>();
+        var assembly = GetType().Assembly;
+        foreach (var name in assembly.GetManifestResourceNames())
+        {
+            if (!name.StartsWith(prefix, StringComparison.Ordinal) || name.Length == prefix.Length) continue;
+            using var stream = assembly.GetManifestResourceStream(name);
+            if (stream is null) continue;
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            var data = buffer.ToArray();
+            var version = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data))[..16].ToLowerInvariant();
+            assets[name[prefix.Length..]] = (data, version);
+        }
+        return assets;
+    }
+
+    /// <summary>The UI assets embedded in this plugin's assembly: asset name → version.</summary>
+    protected IReadOnlyDictionary<string, string> EmbeddedUiAssets =>
+        UiAssets.ToDictionary(kv => kv.Key, kv => kv.Value.Version);
+
+    /// <summary>
+    /// Builds the manifest's UI section from the given card declarations, keeping only the cards
+    /// whose asset is actually embedded and stamping each with its asset's version. Returns null
+    /// when none is, so a worker built without its UI simply declares no card.
+    /// </summary>
+    protected PluginUi? EmbeddedUi(params PluginUiCard[] cards)
+    {
+        var present = new List<PluginUiCard>();
+        foreach (var card in cards)
+            if (UiAssets.TryGetValue(card.Asset, out var asset))
+                present.Add(card with { Version = asset.Version });
+        return present.Count == 0 ? null : new PluginUi(present);
+    }
+
+    private void HandleGetUiAsset(GetUiAsset msg)
+    {
+        if (!UiAssets.TryGetValue(msg.Asset, out var asset))
+        {
+            Sender.Tell(new UiAssetChunk(msg.Asset, Array.Empty<byte>(), 0, "", false));
+            return;
+        }
+        var offset = Math.Clamp(msg.Offset, 0, asset.Data.Length);
+        var length = Math.Min(UiAssetChunkSize, asset.Data.Length - offset);
+        var data = new byte[length];
+        Buffer.BlockCopy(asset.Data, offset, data, 0, length);
+        Sender.Tell(new UiAssetChunk(msg.Asset, data, asset.Data.Length, asset.Version, true));
+    }
+
     protected PluginActorBase()
     {
         var actorRegistry = ActorRegistry.For(Context.System);
@@ -107,6 +169,9 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
 
         // Snapshot request relayed by the host for a device of this plugin.
         Receive<CaptureSnapshot>(msg => OnCaptureSnapshot(msg));
+
+        // The host pulls an embedded UI asset chunk by chunk and caches it.
+        Receive<GetUiAsset>(HandleGetUiAsset);
     }
 
     protected override void PreStart()

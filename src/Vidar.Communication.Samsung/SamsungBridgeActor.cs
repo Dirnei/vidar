@@ -36,7 +36,13 @@ public sealed class SamsungBridgeActor : PluginActorBase
                 Help: "The TV's network address. Change it when the TV got a new IP."),
         });
 
-    protected override PluginManifest Manifest => ManifestDefinition;
+    // The device card this plugin delivers itself (ui/card.tsx, built to ui/dist/card.js and
+    // embedded as `ui.card.js`). It applies to all of this integration's devices — every TV —
+    // and presents every capability. Declared only when the module is embedded: a worker built
+    // without its UI announces no card and its devices get the platform's own controls.
+    public static readonly PluginUiCard UiCard = new("card.js");
+
+    protected override PluginManifest Manifest => ManifestDefinition with { Ui = EmbeddedUi(UiCard) };
 
     public static Props Props() => Akka.Actor.Props.Create(() => new SamsungBridgeActor());
 

@@ -146,6 +146,52 @@ public sealed class ApplicationsControllerTests : TestKit
         Assert.True(action.Inputs[0].Required);
     }
 
+    // ── UI cards ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task GetAll_PluginWithCards_ReturnsThemWithAReadyToImportUrl()
+    {
+        _manifests.Stored["tv-plugin"] = new PluginManifest(
+            "TV", "T", "", new List<PluginField>(), new List<PluginAction>(),
+            Ui: new PluginUi(new List<PluginUiCard>
+            {
+                new("card.js", DeviceClass: "tv", Version: "0123456789abcdef"),
+                new("remote.js", CapabilityTypes: new List<string> { "media.volume" },
+                    CoversAll: false, Covers: new List<string> { "media.volume", "media.mute" },
+                    Version: "fedcba9876543210"),
+                // Never stamped with a version: cannot be addressed, so it is not offered.
+                new("unbuilt.js"),
+            }));
+
+        var app = Assert.Single(await GetAllAsync());
+
+        Assert.Equal(2, app.Manifest.Ui.Cards.Count);
+        var card = app.Manifest.Ui.Cards[0];
+        Assert.Equal("card.js", card.Asset);
+        Assert.Equal("/api/applications/tv-plugin/ui/0123456789abcdef/card.js", card.Url);
+        Assert.Equal("tv", card.DeviceClass);
+        Assert.Null(card.CapabilityTypes);
+        Assert.True(card.CoversAll);
+        Assert.Null(card.Covers);
+
+        var remote = app.Manifest.Ui.Cards[1];
+        Assert.Equal("/api/applications/tv-plugin/ui/fedcba9876543210/remote.js", remote.Url);
+        Assert.Null(remote.DeviceClass);
+        Assert.Equal(new[] { "media.volume" }, remote.CapabilityTypes);
+        Assert.False(remote.CoversAll);
+        Assert.Equal(new[] { "media.volume", "media.mute" }, remote.Covers);
+    }
+
+    [Fact]
+    public async Task GetAll_PluginWithoutCards_ReturnsAnEmptyCardList()
+    {
+        _manifests.Stored["zigbee2mqtt"] = Z2mManifest;
+
+        var app = Assert.Single(await GetAllAsync());
+
+        Assert.Empty(app.Manifest.Ui.Cards);
+    }
+
     [Fact]
     public async Task GetAll_StoppedPluginWithStoredManifest_IsStillListed()
     {

@@ -149,6 +149,18 @@ public static class BsonClassMapRegistration
                 cm.SetIgnoreExtraElements(true);
             });
 
+            BsonClassMap.RegisterClassMap<PluginUi>(cm =>
+            {
+                cm.AutoMap();
+                cm.SetIgnoreExtraElements(true);
+            });
+
+            BsonClassMap.RegisterClassMap<PluginUiCard>(cm =>
+            {
+                cm.AutoMap();
+                cm.SetIgnoreExtraElements(true);
+            });
+
             _registered = true;
         }
     }

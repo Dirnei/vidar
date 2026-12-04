@@ -17,6 +17,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- A 120 kB stand-in for a plugin UI module: PluginActorBase serves "ui.*" resources of the
+         assembly the plugin actor lives in (here: this test assembly). -->
+    <EmbeddedResource Include="Plugins/Fixtures/ui-fixture.js" LogicalName="ui.fixture.js" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Vidar.Core\Vidar.Core.csproj" />
   </ItemGroup>
 

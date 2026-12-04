@@ -8,6 +8,7 @@ import { StatusDot } from './StatusDot';
 import { SliderControl } from './SliderControl';
 import { CapabilityIcon, primaryCapabilityIcon } from './CapabilityIcon';
 import { relativeTimeAgo } from '../utils/relativeTime';
+import { byType } from '../cards/registry';
 
 interface Props {
   device: Device;
@@ -42,24 +43,18 @@ export const DeviceRow = React.memo(function DeviceRow({ device, showRoom = fals
     onStateChange?.();
   }
 
-  function handleSwitch(value: boolean) {
-    setOptimistic((o) => ({ ...o, switch: value }));
-    return send('switch', value);
+  // The inline controls are chosen by what a capability means (its semantic type); each one
+  // reads and commands the capability under whatever key the device declares it with.
+  function handleSwitch(key: string, value: boolean) {
+    setOptimistic((o) => ({ ...o, [key]: value }));
+    return send(key, value);
   }
 
   // A light is a composite capability: the command is an object of the fields being changed.
-  function handleLight(value: boolean) {
-    const light = (state['light'] as Record<string, unknown> | undefined) ?? {};
-    setOptimistic((o) => ({ ...o, light: { ...light, on: value } }));
-    return send('light', { on: value });
-  }
-
-  function handleDimmer(value: number) {
-    return send('dimmer', value);
-  }
-
-  function handleCover(value: number) {
-    return send('cover', value);
+  function handleLight(key: string, value: boolean) {
+    const light = (state[key] as Record<string, unknown> | undefined) ?? {};
+    setOptimistic((o) => ({ ...o, [key]: { ...light, on: value } }));
+    return send(key, { on: value });
   }
 
   const roomName = showRoom && rooms
@@ -78,48 +73,63 @@ export const DeviceRow = React.memo(function DeviceRow({ device, showRoom = fals
   function renderControls() {
     const items: React.ReactNode[] = [];
 
-    if (device.capabilities.some(c => c.key === 'light')) {
-      const lightState = state['light'] as Record<string, unknown> | undefined;
+    const light = byType(device, 'light');
+    const switchCap = byType(device, 'switch');
+    const level = byType(device, 'level');
+    const cover = byType(device, 'cover.position');
+    const motion = byType(device, 'motion');
+    const temperature = byType(device, 'temperature');
+    const power = byType(device, 'power');
+    const energy = byType(device, 'energy');
+    const humidity = byType(device, 'humidity');
+    const contact = byType(device, 'contact');
+    const battery = byType(device, 'battery');
+    const presence = byType(device, 'presence');
+
+    if (light) {
+      const lightState = state[light.key] as Record<string, unknown> | undefined;
       const isOn = lightState?.on === true;
       items.push(
-        <ToggleSwitch key="light" checked={isOn} onChange={handleLight} />
+        <ToggleSwitch key="light" checked={isOn} onChange={(v) => handleLight(light.key, v)} />
       );
     }
 
-    if (device.capabilities.some(c => c.key === 'switch') && !device.capabilities.some(c => c.key === 'light')) {
-      const isOn = Boolean(state['switch']);
+    if (switchCap && !light) {
+      const isOn = Boolean(state[switchCap.key]);
       items.push(
-        <ToggleSwitch key="switch" checked={isOn} onChange={handleSwitch} />
+        <ToggleSwitch key="switch" checked={isOn} onChange={(v) => handleSwitch(switchCap.key, v)} />
       );
     }
 
-    if (device.capabilities.some(c => c.key === 'dimmer') && !device.capabilities.some(c => c.key === 'light')) {
-      const level = typeof state['dimmer'] === 'number' ? (state['dimmer'] as number) : 0;
+    if (level && !light) {
+      const raw = state[level.key];
+      const value = typeof raw === 'number' ? raw : 0;
       items.push(
         <div key="dimmer" style={{ width: 110 }}>
-          <SliderControl value={level} className="slider-dimmer" accentColor="var(--accent-primary)" onCommit={handleDimmer} />
+          <SliderControl value={value} className="slider-dimmer" accentColor="var(--accent-primary)" onCommit={(v) => send(level.key, v)} />
         </div>
       );
     }
 
-    if (device.capabilities.some(c => c.key === 'cover')) {
-      const pos = typeof state['cover'] === 'number' ? (state['cover'] as number) : 0;
+    if (cover) {
+      const raw = state[cover.key];
+      const pos = typeof raw === 'number' ? raw : 0;
       items.push(
         <div key="cover" style={{ width: 110 }}>
-          <SliderControl value={pos} className="slider-cover" accentColor="var(--accent-teal)" onCommit={handleCover} />
+          <SliderControl value={pos} className="slider-cover" accentColor="var(--accent-teal)" onCommit={(v) => send(cover.key, v)} />
         </div>
       );
     }
 
-    if (device.capabilities.some(c => c.key === 'motion')) {
-      const detected = Boolean(state['motion']);
+    if (motion) {
+      const detected = Boolean(state[motion.key]);
       items.push(
         <StatusDot key="motion" active={detected} label={detected ? 'Detected' : 'Clear'} />
       );
     }
 
-    if (device.capabilities.some(c => c.key === 'temperature')) {
-      const temp = state['temperature'];
+    if (temperature) {
+      const temp = state[temperature.key];
       items.push(
         <span key="temp" style={{ fontSize: 13, color: temp != null ? 'var(--accent-red)' : 'var(--text-muted)' }}>
           {temp != null ? `${Number(temp).toFixed(1)} °C` : '— °C'}
@@ -127,26 +137,27 @@ export const DeviceRow = React.memo(function DeviceRow({ device, showRoom = fals
       );
     }
 
-    if (device.capabilities.some(c => c.key === 'power')) {
-      const power = state['power'];
+    if (power) {
+      const watts = state[power.key];
       items.push(
-        <span key="power" style={{ fontSize: 13, color: power != null ? 'var(--accent-blue)' : 'var(--text-muted)' }}>
-          {power != null ? `${Number(power).toFixed(1)} W` : '— W'}
+        <span key="power" style={{ fontSize: 13, color: watts != null ? 'var(--accent-blue)' : 'var(--text-muted)' }}>
+          {watts != null ? `${Number(watts).toFixed(1)} W` : '— W'}
         </span>
       );
     }
 
-    if (device.capabilities.some(c => c.key === 'energy')) {
-      const energy = state['energy'];
+    if (energy) {
+      const kwh = state[energy.key];
       items.push(
-        <span key="energy" style={{ fontSize: 13, color: energy != null ? 'var(--accent-green)' : 'var(--text-muted)' }}>
-          {energy != null ? `${Number(energy).toFixed(2)} kWh` : '— kWh'}
+        <span key="energy" style={{ fontSize: 13, color: kwh != null ? 'var(--accent-green)' : 'var(--text-muted)' }}>
+          {kwh != null ? `${Number(kwh).toFixed(2)} kWh` : '— kWh'}
         </span>
       );
     }
 
-    if (device.capabilities.some(c => c.key === 'humidity')) {
-      const hum = typeof state['humidity'] === 'number' ? (state['humidity'] as number) : 0;
+    if (humidity) {
+      const raw = state[humidity.key];
+      const hum = typeof raw === 'number' ? raw : 0;
       items.push(
         <div key="hum" style={{ width: 80 }}>
           <ProgressBar value={hum} color="var(--accent-blue)" label={`${Math.round(hum)}%`} />
@@ -154,8 +165,8 @@ export const DeviceRow = React.memo(function DeviceRow({ device, showRoom = fals
       );
     }
 
-    if (device.capabilities.some(c => c.key === 'contact')) {
-      const closed = state['contact'] === true;
+    if (contact) {
+      const closed = state[contact.key] === true;
       items.push(
         <span key="contact" style={{ fontSize: 12, fontWeight: 500, color: closed ? 'var(--accent-teal)' : 'var(--accent-red)' }}>
           {closed ? 'Closed' : 'Open'}
@@ -163,20 +174,20 @@ export const DeviceRow = React.memo(function DeviceRow({ device, showRoom = fals
       );
     }
 
-    if (device.capabilities.some(c => c.key === 'battery')) {
-      const battery = state['battery'];
-      if (battery != null) {
-        const level = Number(battery);
+    if (battery) {
+      const raw = state[battery.key];
+      if (raw != null) {
+        const pct = Number(raw);
         items.push(
-          <span key="battery" style={{ fontSize: 11, color: level < 20 ? 'var(--accent-red)' : 'var(--text-muted)' }}>
-            {Math.round(level)}%
+          <span key="battery" style={{ fontSize: 11, color: pct < 20 ? 'var(--accent-red)' : 'var(--text-muted)' }}>
+            {Math.round(pct)}%
           </span>
         );
       }
     }
 
-    if (device.capabilities.some(c => c.key === 'presence')) {
-      const present = state['presence'] === true;
+    if (presence) {
+      const present = state[presence.key] === true;
       items.push(
         <span key="presence" style={{ fontSize: 12, fontWeight: 500, color: present ? 'var(--accent-green)' : 'var(--text-muted)' }}>
           {present ? 'Home' : 'Away'}

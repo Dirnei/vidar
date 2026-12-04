@@ -46,7 +46,13 @@ public sealed class SpotifyBridgeActor : PluginActorBase
             "https://accounts.spotify.com/authorize",
             "user-read-playback-state user-modify-playback-state user-read-currently-playing"));
 
-    protected override PluginManifest Manifest => ManifestDefinition;
+    // The device card this plugin delivers itself (ui/card.tsx, built to ui/dist/card.js and
+    // embedded as `ui.card.js`). It applies to all of this integration's devices — the central player and every speaker —
+    // and presents every capability. Declared only when the module is embedded: a worker built
+    // without its UI announces no card and its devices get the platform's own controls.
+    public static readonly PluginUiCard UiCard = new("card.js");
+
+    protected override PluginManifest Manifest => ManifestDefinition with { Ui = EmbeddedUi(UiCard) };
 
     private const string ApiBase = "https://api.spotify.com/v1";
     // The central "control-from-one-place + device picker" device, alongside the per-speaker devices.

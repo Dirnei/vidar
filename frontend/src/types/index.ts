@@ -149,6 +149,27 @@ export interface PluginManifest {
   deviceSettings?: PluginField[];
   /** Present when the integration signs in through the OAuth redirect flow. */
   oauth?: PluginOAuth | null;
+  /** UI modules the integration delivers itself; an integration without any has no cards. */
+  ui?: PluginUi | null;
+}
+
+export interface PluginUi {
+  cards: PluginUiCard[];
+}
+
+// A device card an integration ships with its worker. It applies to that integration's devices
+// only: those of `deviceClass`, or those declaring every type in `capabilityTypes`; with neither,
+// all of them.
+export interface PluginUiCard {
+  asset: string;
+  /** Address of the card's ES module, ready to import; it changes whenever the module changes. */
+  url: string;
+  deviceClass?: string | null;
+  capabilityTypes?: string[] | null;
+  /** True when the card presents every capability of the device. */
+  coversAll: boolean;
+  /** Otherwise: the capability types it presents; the rest is drawn generically beneath it. */
+  covers?: string[] | null;
 }
 
 export interface PluginOAuth {

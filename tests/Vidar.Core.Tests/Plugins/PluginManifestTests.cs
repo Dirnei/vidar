@@ -77,6 +77,8 @@ public sealed class PluginManifestTests
         Assert.Null(manifest.OAuth);
         Assert.Null(PluginManifest.Default("x").DeviceSettings);
         Assert.Null(PluginManifest.Default("x").OAuth);
+        Assert.Null(manifest.Ui);
+        Assert.Null(PluginManifest.Default("x").Ui);
 
         Assert.Null(new PluginField("host", "Host").Options);
 
@@ -183,5 +185,61 @@ public sealed class PluginManifestTests
         Assert.Equal("tok", back.Set["account.token"]);
         Assert.Equal(new[] { "stale" }, back.Remove);
         Assert.True(back.Enabled);
+    }
+
+    // ── UI section ───────────────────────────────────────────────────────
+
+    [Fact]
+    public void UiCard_DefaultsToAllDevices_CoveringEverything()
+    {
+        var card = new PluginUiCard("card.js");
+        Assert.Null(card.DeviceClass);
+        Assert.Null(card.CapabilityTypes);
+        Assert.True(card.CoversAll);
+        Assert.Null(card.Covers);
+        Assert.Null(card.Version);
+    }
+
+    [Fact]
+    public void ManifestWithUi_RoundTripsThroughNewtonsoft_WithOnlyCoreAndSystemTypeNames()
+    {
+        var manifest = new PluginManifest(
+            "Example", "E", "An example", new List<PluginField>(), new List<PluginAction>(),
+            Ui: new PluginUi(new List<PluginUiCard>
+            {
+                new("card.js", DeviceClass: "tv", Version: "0123456789abcdef"),
+                new("extra.js", CapabilityTypes: new List<string> { "media.playback", "media.volume" },
+                    CoversAll: false, Covers: new List<string> { "media.playback" }),
+            }));
+
+        var json = JsonConvert.SerializeObject(manifest, WireSettings);
+        AssertOnlyCoreAndSystemTypeNames(json);
+
+        var back = JsonConvert.DeserializeObject<PluginManifest>(json, WireSettings)!;
+        Assert.Equal(2, back.Ui!.Cards.Count);
+        Assert.Equal("card.js", back.Ui.Cards[0].Asset);
+        Assert.Equal("tv", back.Ui.Cards[0].DeviceClass);
+        Assert.Equal("0123456789abcdef", back.Ui.Cards[0].Version);
+        Assert.True(back.Ui.Cards[0].CoversAll);
+        Assert.Equal(new[] { "media.playback", "media.volume" }, back.Ui.Cards[1].CapabilityTypes);
+        Assert.False(back.Ui.Cards[1].CoversAll);
+        Assert.Equal(new[] { "media.playback" }, back.Ui.Cards[1].Covers);
+    }
+
+    [Fact]
+    public void UiAssetMessages_RoundTripThroughNewtonsoft_WithOnlyCoreAndSystemTypeNames()
+    {
+        var chunk = new UiAssetChunk("card.js", new byte[] { 1, 2, 3 }, 3, "0123456789abcdef", true);
+
+        var json = JsonConvert.SerializeObject(chunk, WireSettings);
+        AssertOnlyCoreAndSystemTypeNames(json);
+        var back = JsonConvert.DeserializeObject<UiAssetChunk>(json, WireSettings)!;
+        Assert.Equal(new byte[] { 1, 2, 3 }, back.Data);
+        Assert.Equal(3, back.TotalLength);
+        Assert.True(back.Found);
+
+        var request = JsonConvert.DeserializeObject<GetUiAsset>(
+            JsonConvert.SerializeObject(new GetUiAsset("card.js", 49152), WireSettings), WireSettings)!;
+        Assert.Equal(new GetUiAsset("card.js", 49152), request);
     }
 }

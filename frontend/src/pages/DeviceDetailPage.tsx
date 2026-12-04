@@ -12,14 +12,18 @@ import { ProgressBar } from '../components/ProgressBar';
 import { StatusDot } from '../components/StatusDot';
 import { SliderControl } from '../components/SliderControl';
 import { CapabilityIcon, primaryCapabilityIcon } from '../components/CapabilityIcon';
-import { ColorWheel, ColorTempSlider } from '../components/ColorPicker';
 import { EnumPicker } from '../components/EnumPicker';
 import { useExpertMode } from '../components/ExpertMode';
 import { VacuumCard } from '../components/VacuumCard';
-import { BambuPrinterCard } from '../components/BambuPrinterCard';
 import { ClimateCard } from '../components/ClimateCard';
-import { SpotifyPlayerCard } from '../components/SpotifyPlayerCard';
-import { SamsungTvCard } from '../components/SamsungTvCard';
+import { PluginCardHost, PluginCardNotice } from '../components/PluginCardHost';
+import { useManifests } from '../cards/ManifestsContext';
+import { byType, coveredKeys, isFoldedIntoLight, selectCapabilityCard, selectCard } from '../cards/registry';
+import type { CardSelection } from '../cards/registry';
+import { LightCard } from '../cards/LightCard';
+import { CoverCard } from '../cards/CoverCard';
+import { MediaPlayerCard } from '../cards/MediaPlayerCard';
+import { capCardStyle, capLabelStyle, capValueStyle, Indicator } from '../cards/cardParts';
 
 export function DeviceDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -51,6 +55,10 @@ export function DeviceDetailPage() {
   // The last rejected command: which capability, and the platform's reason. Shown next to that
   // capability's control until a command to it succeeds.
   const [cmdError, setCmdError] = useState<CommandError | null>(null);
+  // Which cards the integrations deliver, and the address of a delivered card that failed here:
+  // that device is then drawn with the generic controls and a notice.
+  const { manifests, loaded: manifestsLoaded } = useManifests();
+  const [failedCardUrl, setFailedCardUrl] = useState<string | null>(null);
 
   const loadDevice = useCallback(async () => {
     if (!id) return;
@@ -206,10 +214,28 @@ export function DeviceDetailPage() {
   const isOffline = (device.health ?? (device.online === false ? 'unreachable' : 'online')) === 'unreachable';
   const lastUpdatedAgo = relativeTimeAgo(device.lastUpdated);
   const renderCard = (cap: CapabilityDescriptor) =>
-    withCommandError(renderCapabilityCard(cap, state, cmd, device, updateSent, setUpdateSent), cap.key, cmdError);
-  // For the integration-wide cards: the rejection of any command the card itself sent.
-  const cardError = (sentByCard: (key: string) => boolean) =>
-    cmdError && sentByCard(cmdError.key) ? <CommandErrorLine message={cmdError.message} /> : null;
+    withCommandError(renderCapabilityCard(cap, state, cmd, device, updateSent, setUpdateSent), cap.key, cmdError, device);
+
+  // What to draw: a card the device's integration delivers, else a built-in card matching what
+  // the device is, else generic controls — decided in cards/registry.ts, never here.
+  const picked = selectCard(device, manifests);
+  const cardFailed = picked.kind === 'plugin' && picked.card.url === failedCardUrl;
+  const selection: CardSelection = cardFailed ? { kind: 'generic' } : picked;
+  // Capabilities the chosen card presents itself; every other one is drawn generically beneath it.
+  const covered = coveredKeys(selection, device);
+  const cardCmd = (capabilityKey: string, value: unknown) => { void cmd(capabilityKey, value); };
+  const deviceCard = (() => {
+    if (selection.kind === 'plugin') {
+      const url = selection.card.url;
+      return <PluginCardHost url={url} device={device} state={state} cmd={cardCmd} onFailed={() => setFailedCardUrl(url)} />;
+    }
+    if (selection.kind !== 'builtin') return null;
+    switch (selection.id) {
+      case 'vacuum': return <VacuumCard device={device} state={state} cmd={cmd} />;
+      case 'climate': return <ClimateCard device={device} state={state} cmd={cmd} />;
+      case 'media-player': return <MediaPlayerCard device={device} state={state} cmd={cmd} />;
+    }
+  })();
   return (
     <div className="main-inner">
     <div className="page-content">
@@ -369,7 +395,7 @@ export function DeviceDetailPage() {
       )}
 
       {/* Capability cards — dimmed while unreachable so stale values never look live */}
-      {device.capabilities.length > 0 && (
+      {device.capabilities.length > 0 && manifestsLoaded && (
         <div style={{
           display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(220px, 100%), 1fr))',
           gap: 14, marginBottom: 28,
@@ -377,45 +403,20 @@ export function DeviceDetailPage() {
           filter: isOffline ? 'saturate(0.55)' : 'none',
           transition: 'opacity 0.3s, filter 0.3s',
         }}>
-          {device.communicationType === 'spotify' ? (
-            <div style={{ gridColumn: '1 / -1' }}>
-              <SpotifyPlayerCard device={device} state={state} cmd={cmd} />
-              {cardError(() => true)}
-            </div>
-          ) : device.communicationType === 'samsung' ? (
-            // The TV's ~25 capabilities are all consumed by the card (a remote, not 25 tiles).
-            <div style={{ gridColumn: '1 / -1' }}>
-              <SamsungTvCard device={device} state={state} cmd={cmd} />
-              {cardError(() => true)}
-            </div>
-          ) : device.communicationType === 'bambu' ? (
-            <div style={{ gridColumn: '1 / -1' }}>
-              <BambuPrinterCard device={device} state={state} cmd={cmd} />
-              {cardError(() => true)}
-            </div>
-          ) : device.capabilities.some(c => c.key === 'vacuum.state') ? (
-            <>
-              <div style={{ gridColumn: '1 / -1' }}>
-                <VacuumCard device={device} state={state} cmd={cmd} />
-                {cardError(key => key.startsWith('vacuum.'))}
-              </div>
-              {device.capabilities
-                .filter(c => !c.key.startsWith('vacuum.'))
-                .map(renderCard)}
-            </>
-          ) : device.capabilities.some(c => c.key === 'target_temp') ? (
-            <>
-              <div style={{ gridColumn: '1 / -1' }}>
-                <ClimateCard device={device} state={state} cmd={cmd} />
-                {cardError(key => CLIMATE_KEYS.has(key))}
-              </div>
-              {device.capabilities
-                .filter(c => !CLIMATE_KEYS.has(c.key))
-                .map(renderCard)}
-            </>
-          ) : (
-            device.capabilities.map(renderCard)
+          {cardFailed && (
+            <PluginCardNotice
+              integration={manifests[device.communicationType]?.displayName ?? device.communicationType}
+              onRetry={() => setFailedCardUrl(null)}
+            />
           )}
+          {deviceCard && (
+            <div style={{ gridColumn: '1 / -1' }}>
+              {deviceCard}
+              {/* The rejection of any command the card itself sent. */}
+              {cmdError && covered.has(cmdError.key) && <CommandErrorLine message={cmdError.message} />}
+            </div>
+          )}
+          {device.capabilities.filter(c => !covered.has(c.key)).map(renderCard)}
         </div>
       )}
 
@@ -690,34 +691,6 @@ function capAccentColor(cap: string): string {
   }
 }
 
-const capCardStyle: React.CSSProperties = {
-  background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)',
-  borderRadius: 'var(--radius-md)', padding: '16px 18px',
-  position: 'relative', overflow: 'hidden',
-  boxShadow: 'var(--shadow-card)', transition: 'border-color 0.2s, box-shadow 0.2s',
-};
-
-const capLabelStyle: React.CSSProperties = {
-  fontSize: 10, fontWeight: 600, textTransform: 'uppercase',
-  letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: 10,
-  display: 'flex', alignItems: 'center', gap: 6,
-};
-
-function capValueStyle(color: string = 'var(--text-primary)'): React.CSSProperties {
-  return { fontFamily: 'var(--font-heading)', fontSize: 22, fontWeight: 600, color, marginBottom: 2 };
-}
-
-function Indicator({ color }: { color: string }) {
-  return <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: 2, background: color, opacity: 0.7 }} />;
-}
-
-const coverBtnStyle: React.CSSProperties = {
-  flex: 1, padding: '10px 0', borderRadius: 'var(--radius-sm)',
-  border: '1px solid var(--border-default)', background: 'var(--bg-hover)',
-  color: 'var(--text-primary)', fontFamily: 'var(--font-body)',
-  fontSize: 14, fontWeight: 600, cursor: 'pointer', transition: 'all 0.15s',
-};
-
 function formatWithUnit(val: unknown, unit: UnitType): string {
   if (typeof val === 'number') {
     switch (unit) {
@@ -752,11 +725,6 @@ function formatWithUnit(val: unknown, unit: UnitType): string {
   return String(val);
 }
 
-// Capabilities with a bespoke rich card below; everything else commandable uses the generic control.
-// light_color / light_white / light_color_temp are Loxone RGBW/tunable-white siblings of the
-// composite `light` capability — they render folded into the light card, not as separate cards.
-const RICH_CONTROL_KEYS = new Set(['switch', 'dimmer', 'light', 'light_color', 'light_white', 'light_color_temp', 'cover', 'update']);
-
 // --- Rejected commands ---
 
 interface CommandError {
@@ -773,14 +741,15 @@ function CommandErrorLine({ message }: { message: string }) {
   );
 }
 
-// The card a capability's rejection belongs to: the Loxone light siblings live in the light card.
-function errorCardKey(key: string): string {
-  return key === 'light_color' || key === 'light_white' || key === 'light_color_temp' ? 'light' : key;
+// The card a capability's rejection belongs to: a light's sibling capabilities live in its card.
+function errorCardKey(key: string, device: Device): string {
+  const cap = device.capabilities.find(c => c.key === key);
+  return cap && isFoldedIntoLight(cap, device) ? (byType(device, 'light')?.key ?? key) : key;
 }
 
 // Appends the rejection reason inside the capability's own card.
-function withCommandError(card: React.ReactNode, capKey: string, error: CommandError | null): React.ReactNode {
-  if (!error || errorCardKey(error.key) !== capKey) return card;
+function withCommandError(card: React.ReactNode, capKey: string, error: CommandError | null, device: Device): React.ReactNode {
+  if (!error || errorCardKey(error.key, device) !== capKey) return card;
   if (!React.isValidElement<{ children?: React.ReactNode }>(card)) return card;
   return React.cloneElement(card, undefined,
     ...React.Children.toArray(card.props.children),
@@ -932,9 +901,9 @@ function CompositeFields({ cap, value, accent, onCommand }: {
   );
 }
 
-// Loxone room-controller (climate) capabilities rendered together inside ClimateCard — folded
-// out of the generic per-capability grid the same way vacuum.* is folded out of VacuumCard.
-const CLIMATE_KEYS = new Set(['temperature', 'target_temp', 'climate_mode', 'valve']);
+// Capability types with a presentation of their own in renderCapabilityCard; every other
+// commandable capability gets the generic control for its declared shape.
+const OWN_PRESENTATION_TYPES = new Set(['switch', 'level', 'update']);
 
 function renderCapabilityCard(
   cap: CapabilityDescriptor,
@@ -946,11 +915,18 @@ function renderCapabilityCard(
 ) {
   const accent = capAccentColor(cap.key);
 
+  // Rich per-capability cards, chosen by the capability's semantic type.
+  const capabilityCard = selectCapabilityCard(cap);
+  if (capabilityCard === 'light') return <LightCard key={cap.key} cap={cap} device={device} state={state} cmd={cmd} />;
+  if (capabilityCard === 'cover') return <CoverCard key={cap.key} cap={cap} state={state} cmd={cmd} />;
+  // A light's sibling capabilities are drawn inside its card — no separate card.
+  if (isFoldedIntoLight(cap, device)) return null;
+
   // Generic, descriptor-driven control: any commandable capability without a bespoke card
   // becomes the right input for its declared shape — a button for a trigger, a toggle for a
   // boolean, a slider or a picker for a number, a picker for an enum, an input for text.
   // This is what makes cloud devices like the Dyson fan controllable, not just readable.
-  if (cap.commandable && !RICH_CONTROL_KEYS.has(cap.key)) {
+  if (cap.commandable && !OWN_PRESENTATION_TYPES.has(cap.type ?? '')) {
     const raw = state[cap.key];
     // A trigger (e.g. a vacuum's Start / Dock / Locate) is a fire-and-forget command
     // with no persistent state, so it renders as a button — never a toggle.
@@ -1049,15 +1025,15 @@ function renderCapabilityCard(
     }
   }
 
-  switch (cap.key) {
+  switch (cap.type) {
     case 'switch': {
-      const isOn = Boolean(state['switch']);
+      const isOn = Boolean(state[cap.key]);
       return (
         <div key={cap.key} style={capCardStyle}>
           <Indicator color={accent} />
-          <div style={capLabelStyle}><CapabilityIcon capability="switch" size={13} />Switch</div>
+          <div style={capLabelStyle}><CapabilityIcon capability="switch" size={13} />{cap.label}</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
-            <ToggleSwitch checked={isOn} onChange={v => cmd('switch', v)} />
+            <ToggleSwitch checked={isOn} onChange={v => cmd(cap.key, v)} />
             <span style={{ fontSize: 14, fontWeight: 500, color: isOn ? 'var(--accent-primary)' : 'var(--text-muted)' }}>
               {isOn ? 'On' : 'Off'}
             </span>
@@ -1065,160 +1041,82 @@ function renderCapabilityCard(
         </div>
       );
     }
-    case 'dimmer': {
-      const level = typeof state['dimmer'] === 'number' ? (state['dimmer'] as number) : 0;
+    case 'level': {
+      const level = typeof state[cap.key] === 'number' ? (state[cap.key] as number) : 0;
       return (
         <div key={cap.key} style={capCardStyle}>
           <Indicator color={accent} />
-          <div style={capLabelStyle}><CapabilityIcon capability="dimmer" size={13} />Dimmer</div>
+          <div style={capLabelStyle}><CapabilityIcon capability="dimmer" size={13} />{cap.label}</div>
           <div style={capValueStyle('var(--accent-primary)')}>{Math.round(level)}%</div>
           <div style={{ marginTop: 12 }}>
-            <SliderControl value={level} className="slider-dimmer" accentColor="var(--accent-primary)" onCommit={v => cmd('dimmer', v)} />
+            <SliderControl value={level} className="slider-dimmer" accentColor="var(--accent-primary)" onCommit={v => cmd(cap.key, v)} />
           </div>
         </div>
       );
     }
-    case 'light': {
-      const lightState = state['light'] as Record<string, unknown> | undefined;
-      const isOn = lightState?.on === true;
-      // Which controls exist comes from the fields the light declares as commandable, not from
-      // what happens to be in its state. Light commands are objects of the fields being changed.
-      const lightField = (key: string) => cap.fields?.find(f => f.key === key && f.commandable);
-      // The platform always fills a light's fields; without any, assume what every light accepts.
-      const undeclared = cap.commandable && !cap.fields;
-      const hasOnOff = undeclared || !!lightField('on');
-      const hasBrightness = undeclared || !!lightField('brightness');
-      const colorTempField = lightField('color_temp');
-      const hasColorTemp = !!colorTempField;
-      const hasColor = !!lightField('color_h') && !!lightField('color_s');
-      const brightness = typeof lightState?.brightness === 'number' ? (lightState.brightness as number) : 0;
-      const colorTempMin = colorTempField?.min ?? 153;
-      const colorTempMax = colorTempField?.max ?? 500;
-      const colorTemp = typeof lightState?.color_temp === 'number' ? (lightState.color_temp as number) : colorTempMin;
-      const colorH = typeof lightState?.color_h === 'number' ? (lightState.color_h as number) : 0;
-      const colorS = typeof lightState?.color_s === 'number' ? (lightState.color_s as number) : 0;
-      const colorMode = lightState?.color_mode as string | undefined;
-
-      // Loxone RGBW/tunable-white lights expose flat sibling capabilities alongside the
-      // composite `light` {on, brightness} — distinct from Dreo's nested color/color_temp
-      // fields above, which live inside the `light` state object itself.
-      const colorCap = device.capabilities.find(c => c.key === 'light_color');
-      const whiteCap = device.capabilities.find(c => c.key === 'light_white');
-      const colorTempCap = device.capabilities.find(c => c.key === 'light_color_temp');
-      const hexColor = typeof state['light_color'] === 'string' ? (state['light_color'] as string) : undefined;
-      const isValidHex = !!hexColor && /^#[0-9a-fA-F]{6}$/.test(hexColor);
-      const whiteLevel = typeof state['light_white'] === 'number' ? (state['light_white'] as number) : 0;
-      const kelvinMin = colorTempCap?.min ?? 2700;
-      const kelvinMax = colorTempCap?.max ?? 6500;
-      const kelvin = typeof state['light_color_temp'] === 'number' ? (state['light_color_temp'] as number) : kelvinMin;
-
-      const hasExtras = hasColor || hasColorTemp || !!colorCap || !!whiteCap || !!colorTempCap;
-
-      return (
-        <div key={cap.key} style={{ ...capCardStyle, gridColumn: hasExtras ? 'span 2' : undefined }}>
-          <Indicator color={accent} />
-          <div style={capLabelStyle}><CapabilityIcon capability="light" size={13} />Light</div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
-            {hasOnOff && <ToggleSwitch checked={isOn} onChange={v => cmd('light', { on: v })} />}
-            <span style={{ fontSize: 14, fontWeight: 500, color: isOn ? 'var(--accent-primary)' : 'var(--text-muted)' }}>
-              {isOn ? (hasBrightness ? `${Math.round(brightness)}%` : 'On') : 'Off'}
-            </span>
-          </div>
-          {hasBrightness && (
-            <div style={{ marginTop: 14 }}>
-              <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 6 }}>Brightness</div>
-              <SliderControl value={brightness} className="slider-dimmer" accentColor="var(--accent-primary)" onCommit={v => cmd('light', { brightness: v })} />
-            </div>
-          )}
-          <div style={{ display: 'flex', gap: 20, marginTop: 16, flexWrap: 'wrap' }}>
-            {hasColor && (
-              <div>
-                <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: colorMode === 'xy' || colorMode === 'hs' ? 'var(--accent-primary)' : 'var(--text-muted)', marginBottom: 8 }}>Color</div>
-                <ColorWheel
-                  hue={colorH}
-                  saturation={colorS}
-                  onCommit={(h, s) => cmd('light', { color_h: h, color_s: s })}
-                />
-              </div>
-            )}
-            {hasColorTemp && (
-              <div style={{ flex: 1, minWidth: 180 }}>
-                <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: colorMode === 'color_temp' ? 'var(--accent-primary)' : 'var(--text-muted)', marginBottom: 8 }}>Color Temperature</div>
-                <ColorTempSlider
-                  value={colorTemp}
-                  min={colorTempMin}
-                  max={colorTempMax}
-                  onCommit={v => cmd('light', { color_temp: v })}
-                />
-              </div>
-            )}
-            {colorCap && (
-              <div>
-                <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 8 }}>Color</div>
-                <input
-                  type="color"
-                  value={isValidHex ? hexColor : '#ffffff'}
-                  onChange={e => cmd('light_color', e.target.value)}
-                  style={{
-                    width: 56, height: 32, padding: 0, border: '1px solid var(--border-default)',
-                    borderRadius: 'var(--radius-sm)', background: 'none', cursor: 'pointer',
-                  }}
-                />
-              </div>
-            )}
-            {colorTempCap && (
-              <div style={{ flex: 1, minWidth: 180 }}>
-                <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 8 }}>Color Temperature</div>
-                <ColorTempSlider
-                  value={kelvin}
-                  min={kelvinMin}
-                  max={kelvinMax}
-                  mode="kelvin"
-                  onCommit={v => cmd('light_color_temp', v)}
-                />
-              </div>
-            )}
-            {whiteCap && (
-              <div style={{ flex: 1, minWidth: 180 }}>
-                <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 8 }}>White · {Math.round(whiteLevel)}%</div>
-                <SliderControl value={whiteLevel} min={0} max={100} className="slider-dimmer" accentColor="var(--accent-primary)" onCommit={v => cmd('light_white', v)} />
-              </div>
-            )}
-          </div>
-        </div>
-      );
-    }
-    case 'light_color':
-    case 'light_white':
-    case 'light_color_temp':
-      // Rendered folded into the composite `light` card above — no separate card.
-      return null;
-    case 'cover': {
-      const pos = typeof state['cover'] === 'number' ? (state['cover'] as number) : 0;
+    case 'update': {
+      const update = state[cap.key] as Record<string, unknown> | undefined;
+      const updateState = (update?.state as string) ?? 'idle';
+      const installedVersion = update?.installed_version;
+      const latestVersion = update?.latest_version;
+      const progress = typeof update?.progress === 'number' ? update.progress : null;
+      const isAvailable = updateState === 'available';
+      const isUpdating = updateState === 'updating' || updateState === 'downloading';
       return (
         <div key={cap.key} style={capCardStyle}>
-          <Indicator color={accent} />
-          <div style={capLabelStyle}><CapabilityIcon capability="cover" size={13} />Cover</div>
-          <div style={capValueStyle('var(--accent-teal)')}>{Math.round(pos)}%</div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
-            {[['Close', 0], ['50%', 50], ['Open', 100]].map(([label, val]) => (
-              <button
-                key={label as string}
-                style={coverBtnStyle}
-                onMouseEnter={e => { e.currentTarget.style.background = 'var(--accent-teal-dim)'; e.currentTarget.style.borderColor = 'var(--accent-teal)'; }}
-                onMouseLeave={e => { e.currentTarget.style.background = 'var(--bg-hover)'; e.currentTarget.style.borderColor = 'var(--border-default)'; }}
-                onClick={() => cmd('cover', val)}
-              >
-                {label}
-              </button>
-            ))}
+          <Indicator color={isAvailable ? 'var(--accent-primary)' : isUpdating ? 'var(--accent-blue)' : 'var(--border-subtle)'} />
+          <div style={capLabelStyle}><CapabilityIcon capability="update" size={13} />Firmware Update</div>
+          <div style={capValueStyle(isAvailable ? 'var(--accent-primary)' : isUpdating ? 'var(--accent-blue)' : 'var(--text-muted)')}>
+            {isUpdating ? 'Updating…' : isAvailable ? 'Update Available' : 'Up to Date'}
           </div>
-          <div style={{ marginTop: 12 }}>
-            <SliderControl value={pos} className="slider-cover" accentColor="var(--accent-teal)" onCommit={v => cmd('cover', v)} />
-          </div>
+          {installedVersion != null && (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+              Installed: <span style={{ color: 'var(--text-secondary)', fontFamily: 'monospace' }}>{String(installedVersion)}</span>
+            </div>
+          )}
+          {latestVersion != null && isAvailable && (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+              Latest: <span style={{ color: 'var(--accent-primary)', fontFamily: 'monospace' }}>{String(latestVersion)}</span>
+            </div>
+          )}
+          {isUpdating && progress != null && (
+            <div style={{ marginTop: 10 }}>
+              <ProgressBar value={progress} color="var(--accent-blue)" />
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, textAlign: 'center' }}>{Math.round(progress)}%</div>
+            </div>
+          )}
+          {isAvailable && !updateSent && (
+            <button
+              className="btn-primary"
+              style={{ marginTop: 12, fontSize: 12, padding: '8px 16px' }}
+              onClick={async () => {
+                setUpdateSent?.(true);
+                // `update` is a composite: installing is commanded through its `state` field.
+                const accepted = await cmd(cap.key, { state: 'update' });
+                if (!accepted) setUpdateSent?.(false);
+              }}
+            >
+              Install Update
+            </button>
+          )}
+          {isAvailable && updateSent && (
+            <div style={{ marginTop: 12, fontSize: 12, color: 'var(--accent-blue)', fontWeight: 500 }}>
+              Update command sent — waiting for device…
+            </div>
+          )}
+          {isUpdating && (
+            <div style={{
+              marginTop: 10, fontSize: 12, color: 'var(--accent-blue)', fontWeight: 500,
+            }}>
+              Do not power off the device
+            </div>
+          )}
         </div>
       );
     }
+  }
+
+  switch (cap.key) {
     case 'temperature': {
       const temp = state['temperature'];
       return (
@@ -1451,66 +1349,6 @@ function renderCapabilityCard(
               >
                 {ip}
               </span>
-            </div>
-          )}
-        </div>
-      );
-    }
-    case 'update': {
-      const update = state['update'] as Record<string, unknown> | undefined;
-      const updateState = (update?.state as string) ?? 'idle';
-      const installedVersion = update?.installed_version;
-      const latestVersion = update?.latest_version;
-      const progress = typeof update?.progress === 'number' ? update.progress : null;
-      const isAvailable = updateState === 'available';
-      const isUpdating = updateState === 'updating' || updateState === 'downloading';
-      return (
-        <div key={cap.key} style={capCardStyle}>
-          <Indicator color={isAvailable ? 'var(--accent-primary)' : isUpdating ? 'var(--accent-blue)' : 'var(--border-subtle)'} />
-          <div style={capLabelStyle}><CapabilityIcon capability="update" size={13} />Firmware Update</div>
-          <div style={capValueStyle(isAvailable ? 'var(--accent-primary)' : isUpdating ? 'var(--accent-blue)' : 'var(--text-muted)')}>
-            {isUpdating ? 'Updating…' : isAvailable ? 'Update Available' : 'Up to Date'}
-          </div>
-          {installedVersion != null && (
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-              Installed: <span style={{ color: 'var(--text-secondary)', fontFamily: 'monospace' }}>{String(installedVersion)}</span>
-            </div>
-          )}
-          {latestVersion != null && isAvailable && (
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-              Latest: <span style={{ color: 'var(--accent-primary)', fontFamily: 'monospace' }}>{String(latestVersion)}</span>
-            </div>
-          )}
-          {isUpdating && progress != null && (
-            <div style={{ marginTop: 10 }}>
-              <ProgressBar value={progress} color="var(--accent-blue)" />
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, textAlign: 'center' }}>{Math.round(progress)}%</div>
-            </div>
-          )}
-          {isAvailable && !updateSent && (
-            <button
-              className="btn-primary"
-              style={{ marginTop: 12, fontSize: 12, padding: '8px 16px' }}
-              onClick={async () => {
-                setUpdateSent?.(true);
-                // `update` is a composite: installing is commanded through its `state` field.
-                const accepted = await cmd('update', { state: 'update' });
-                if (!accepted) setUpdateSent?.(false);
-              }}
-            >
-              Install Update
-            </button>
-          )}
-          {isAvailable && updateSent && (
-            <div style={{ marginTop: 12, fontSize: 12, color: 'var(--accent-blue)', fontWeight: 500 }}>
-              Update command sent — waiting for device…
-            </div>
-          )}
-          {isUpdating && (
-            <div style={{
-              marginTop: 10, fontSize: 12, color: 'var(--accent-blue)', fontWeight: 500,
-            }}>
-              Do not power off the device
             </div>
           )}
         </div>

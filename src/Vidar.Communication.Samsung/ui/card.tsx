@@ -1,5 +1,8 @@
+// Delivered by this plugin: built to ui/dist/card.js (npm run build), embedded in the worker and
+// served by the host. It imports only the plugin SDK — see docs/plugin-ui.md.
 import React from 'react';
-import type { Device } from '../types';
+import { defineCard } from '@vidar/plugin-sdk';
+import type { Device } from '@vidar/plugin-sdk';
 
 // The Samsung TV as one card, built from the shape of the remote it replaces: a continuous
 // navigation ring with OK in the hub, flanked by the volume and channel rockers, exactly where the
@@ -171,7 +174,7 @@ const TRANSPORT_KEYS: Array<{ cap: string; label: string; icon: React.ReactNode 
   { cap: 'media_fast_forward', label: 'Forward', icon: <S d="M13 6l7 6-7 6zM4 6l7 6-7 6z" /> },
 ];
 
-export function SamsungTvCard({ device, state, cmd }: Props) {
+function SamsungTvCard({ device, state, cmd }: Props) {
   const caps = React.useMemo(() => new Set(device.capabilities.map(c => c.key)), [device.capabilities]);
   const has = (k: string) => caps.has(k);
 
@@ -395,3 +398,6 @@ export function SamsungTvCard({ device, state, cmd }: Props) {
     </div>
   );
 }
+
+// The card module's one export: the host calls it to draw the card into the device page.
+export const mount = defineCard(SamsungTvCard);

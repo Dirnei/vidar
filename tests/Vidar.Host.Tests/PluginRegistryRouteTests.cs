@@ -31,4 +31,20 @@ public class PluginRegistryRouteTests : TestKit
             new RouteToPlugin("bambu", new CaptureSnapshot("SER1")), TimeSpan.FromSeconds(3));
         Assert.Equal(3, reply.Jpeg!.Length);
     }
+
+    // A UI asset asked of a plugin that is not registered is answered at once (not found), so
+    // the asset endpoint does not have to wait for its timeout.
+    [Fact]
+    public async Task RouteToPlugin_GetUiAsset_ForUnregisteredPlugin_AnswersNotFound()
+    {
+        var registry = Sys.ActorOf(PluginRegistryActor.Props(
+            Substitute.For<IDeviceRepository>(), Substitute.For<IApplicationConfigRepository>(),
+            Substitute.For<IPluginManifestRepository>()));
+
+        var reply = await registry.Ask<UiAssetChunk>(
+            new RouteToPlugin("gone", new GetUiAsset("card.js", 0)), TimeSpan.FromSeconds(3));
+
+        Assert.False(reply.Found);
+        Assert.Equal("card.js", reply.Asset);
+    }
 }

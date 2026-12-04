@@ -21,7 +21,9 @@ public sealed record PluginManifest(
     // devices API accepts exactly these keys and re-registers the device with its plugin.
     List<PluginField>? DeviceSettings = null,
     // Present when the plugin signs in through the host's OAuth redirect flow.
-    PluginOAuth? OAuth = null)
+    PluginOAuth? OAuth = null,
+    // Present when the plugin ships UI modules of its own (device cards).
+    PluginUi? Ui = null)
 {
     /// <summary>The manifest of a plugin that declares nothing: its id as name, no fields, no actions.</summary>
     public static PluginManifest Default(string pluginId) =>
@@ -33,6 +35,29 @@ public sealed record PluginManifest(
 /// and scopes. The settings keys <c>oauthAuthorizeEndpoint</c> / <c>oauthScopes</c> override them.
 /// </summary>
 public sealed record PluginOAuth(string AuthorizeEndpoint, string Scopes);
+
+/// <summary>
+/// The UI modules a plugin delivers. Build the list with <c>new List&lt;PluginUiCard&gt; { ... }</c>.
+/// </summary>
+public sealed record PluginUi(List<PluginUiCard> Cards);
+
+/// <summary>
+/// One device card a plugin delivers as an ES module embedded in its assembly (see
+/// <see cref="PluginActorBase.EmbeddedUi"/>). It applies to the plugin's own devices only: those of
+/// class <paramref name="DeviceClass"/>, or those declaring every type in
+/// <paramref name="CapabilityTypes"/>; with both absent, all of them. A card either presents every
+/// capability (<paramref name="CoversAll"/>) or names the capability types it presents in
+/// <paramref name="Covers"/>; the rest is drawn generically beneath it.
+/// <paramref name="Version"/> is the content token of the asset, stamped by the plugin base class,
+/// and is part of the address the host serves the asset under.
+/// </summary>
+public sealed record PluginUiCard(
+    string Asset,
+    string? DeviceClass = null,
+    List<string>? CapabilityTypes = null,
+    bool CoversAll = true,
+    List<string>? Covers = null,
+    string? Version = null);
 
 public sealed record PluginField(
     string Key,

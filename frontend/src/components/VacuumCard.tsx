@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import type { Device } from '../types';
 import { SliderControl } from './SliderControl';
+import { byType } from '../cards/registry';
 
 // One consolidated control surface for a robot vacuum — status, actions, suction, clean-by-room,
-// and Roborock routines — in a single card, mirroring the app's other rich control cards.
+// and routines — in a single card, mirroring the app's other rich control cards. Every capability
+// is found by its semantic type (`vacuum.*`), so the card serves a vacuum of any integration and
+// leaves out the controls of types the device does not declare.
 
 interface Props {
   device: Device;
@@ -84,17 +87,29 @@ function actionButton(label: string, onClick: () => void, primary = false) {
 export function VacuumCard({ device, state, cmd }: Props) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
-  const vstate = String(state['vacuum.state'] ?? 'unknown');
-  const battery = state['vacuum.battery'];
-  const rooms = (state['vacuum.rooms'] as NamedItem[] | undefined) ?? [];
-  const scenes = (state['vacuum.scenes'] as NamedItem[] | undefined) ?? [];
-  const wasteWaterFull = state['vacuum.wasteWaterFull'] === true;
-  const freshWaterLow = state['vacuum.freshWaterLow'] === true;
+  // The capability of a type, the value it currently reports, and a command to it.
+  const cap = (type: string) => byType(device, type);
+  const read = (type: string): unknown => {
+    const c = cap(type);
+    return c ? state[c.key] : undefined;
+  };
+  const send = (type: string, value: unknown) => {
+    const c = cap(type);
+    if (c) cmd(c.key, value);
+  };
 
-  const fanCap = device.capabilities.find(c => c.key === 'vacuum.fanPower');
+  const vstate = String(read('vacuum.state') ?? 'unknown');
+  const battery = read('vacuum.battery');
+  const rooms = (read('vacuum.rooms') as NamedItem[] | undefined) ?? [];
+  const scenes = (read('vacuum.scenes') as NamedItem[] | undefined) ?? [];
+  const wasteWaterFull = read('vacuum.wasteWaterFull') === true;
+  const freshWaterLow = read('vacuum.freshWaterLow') === true;
+
+  const fanCap = cap('vacuum.fanPower');
   const fanMin = fanCap?.min ?? 101;
   const fanMax = fanCap?.max ?? 106;
-  const fan = typeof state['vacuum.fanPower'] === 'number' ? (state['vacuum.fanPower'] as number) : fanMin;
+  const rawFan = read('vacuum.fanPower');
+  const fan = typeof rawFan === 'number' ? rawFan : fanMin;
   const suctionLabel = SUCTION_LABELS[fan] ?? `Level ${fan}`;
 
   const sColor = stateColor(vstate);
@@ -109,7 +124,7 @@ export function VacuumCard({ device, state, cmd }: Props) {
 
   function cleanSelected() {
     if (selected.size === 0) return;
-    cmd('vacuum.cleanSegments', [...selected].join(','));
+    send('vacuum.cleanSegments', [...selected].join(','));
     setSelected(new Set());
   }
 
@@ -152,26 +167,30 @@ export function VacuumCard({ device, state, cmd }: Props) {
 
       {/* Actions */}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {vstate === 'paused'
-          ? actionButton('Resume', () => cmd('vacuum.resume', true), true)
-          : actionButton('Start', () => cmd('vacuum.start', true), true)}
-        {actionButton('Pause', () => cmd('vacuum.pause', true))}
-        {actionButton('Stop', () => cmd('vacuum.stop', true))}
-        {actionButton('Return to dock', () => cmd('vacuum.dock', true))}
-        {actionButton('Locate', () => cmd('vacuum.locate', true))}
+        {vstate === 'paused' && cap('vacuum.resume')
+          ? actionButton('Resume', () => send('vacuum.resume', true), true)
+          : cap('vacuum.start') && actionButton('Start', () => send('vacuum.start', true), true)}
+        {cap('vacuum.pause') && actionButton('Pause', () => send('vacuum.pause', true))}
+        {cap('vacuum.stop') && actionButton('Stop', () => send('vacuum.stop', true))}
+        {cap('vacuum.dock') && actionButton('Return to dock', () => send('vacuum.dock', true))}
+        {cap('vacuum.locate') && actionButton('Locate', () => send('vacuum.locate', true))}
       </div>
 
       {/* Suction */}
-      <div style={dividerStyle} />
-      <div style={sectionLabelStyle}>Suction · {suctionLabel}</div>
-      <SliderControl
-        value={fan} min={fanMin} max={fanMax}
-        accentColor="var(--accent-primary)"
-        onCommit={v => cmd('vacuum.fanPower', v)}
-      />
+      {fanCap && (
+        <>
+          <div style={dividerStyle} />
+          <div style={sectionLabelStyle}>Suction · {suctionLabel}</div>
+          <SliderControl
+            value={fan} min={fanMin} max={fanMax}
+            accentColor="var(--accent-primary)"
+            onCommit={v => send('vacuum.fanPower', v)}
+          />
+        </>
+      )}
 
       {/* Rooms */}
-      {rooms.length > 0 && (
+      {rooms.length > 0 && cap('vacuum.cleanSegments') && (
         <>
           <div style={dividerStyle} />
           <div style={sectionLabelStyle}>Clean rooms</div>
@@ -206,7 +225,7 @@ export function VacuumCard({ device, state, cmd }: Props) {
       )}
 
       {/* Routines */}
-      {scenes.length > 0 && (
+      {scenes.length > 0 && cap('vacuum.runScene') && (
         <>
           <div style={dividerStyle} />
           <div style={sectionLabelStyle}>Routines</div>
@@ -216,7 +235,7 @@ export function VacuumCard({ device, state, cmd }: Props) {
                 key={scene.id}
                 type="button"
                 className="btn-secondary"
-                onClick={() => cmd('vacuum.runScene', scene.id)}
+                onClick={() => send('vacuum.runScene', scene.id)}
               >
                 {scene.name}
               </button>

@@ -614,4 +614,150 @@ public sealed class PluginActorBaseTests : TestKit
         Assert.Null(new SnapshotResult(new byte[] { 1 }).Reason);
         Assert.Equal("offline", new SnapshotResult(null, "offline").Reason);
     }
+
+    // ── Embedded UI assets ───────────────────────────────────────────────
+
+    // Lives in this test assembly, which embeds Plugins/Fixtures/ui-fixture.js as "ui.fixture.js".
+    private sealed class UiPlugin : PluginActorBase
+    {
+        protected override string PluginId => "ui-plugin";
+
+        protected override PluginManifest Manifest => PluginManifest.Default(PluginId) with
+        {
+            Ui = EmbeddedUi(
+                new PluginUiCard("fixture.js", DeviceClass: "tv"),
+                new PluginUiCard("not-built.js", DeviceClass: "printer")),
+        };
+
+        public UiPlugin()
+        {
+            Receive<GetAssets>(_ => Sender.Tell(new Dictionary<string, string>(EmbeddedUiAssets)));
+        }
+
+        public static Props Props() => Akka.Actor.Props.Create(() => new UiPlugin());
+
+        public sealed record GetAssets;
+    }
+
+    private static byte[] FixtureBytes()
+    {
+        using var stream = typeof(PluginActorBaseTests).Assembly.GetManifestResourceStream("ui.fixture.js")!;
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
+    private static string VersionOf(byte[] data) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data))[..16].ToLowerInvariant();
+
+    [Fact]
+    public async Task GetUiAsset_ThreeChunksReassembleToTheEmbeddedAsset()
+    {
+        RegisterProbes(CreateTestProbe(), CreateTestProbe());
+        var plugin = Sys.ActorOf(UiPlugin.Props());
+        var fixture = FixtureBytes();
+        Assert.Equal(120_000, fixture.Length);
+
+        var assembled = new MemoryStream();
+        var chunks = new List<UiAssetChunk>();
+        while (chunks.Count == 0 || assembled.Length < chunks[0].TotalLength)
+        {
+            var chunk = await plugin.Ask<UiAssetChunk>(
+                new GetUiAsset("fixture.js", (int)assembled.Length), TimeSpan.FromSeconds(3));
+            Assert.True(chunk.Found);
+            Assert.NotEmpty(chunk.Data);
+            chunks.Add(chunk);
+            assembled.Write(chunk.Data);
+        }
+
+        Assert.Equal(3, chunks.Count);
+        Assert.Equal(PluginActorBase.UiAssetChunkSize, chunks[0].Data.Length);
+        Assert.Equal(PluginActorBase.UiAssetChunkSize, chunks[1].Data.Length);
+        Assert.All(chunks, c => Assert.Equal(fixture.Length, c.TotalLength));
+        Assert.Equal(fixture, assembled.ToArray());
+    }
+
+    [Fact]
+    public async Task GetUiAsset_VersionIsTheContentHash_AndStableAcrossChunksAndActors()
+    {
+        RegisterProbes(CreateTestProbe(), CreateTestProbe());
+        var expected = VersionOf(FixtureBytes());
+        Assert.Equal(16, expected.Length);
+
+        var first = Sys.ActorOf(UiPlugin.Props());
+        var second = Sys.ActorOf(UiPlugin.Props());
+
+        var a = await first.Ask<UiAssetChunk>(new GetUiAsset("fixture.js", 0), TimeSpan.FromSeconds(3));
+        var b = await first.Ask<UiAssetChunk>(new GetUiAsset("fixture.js", PluginActorBase.UiAssetChunkSize), TimeSpan.FromSeconds(3));
+        var c = await second.Ask<UiAssetChunk>(new GetUiAsset("fixture.js", 0), TimeSpan.FromSeconds(3));
+
+        Assert.Equal(expected, a.Version);
+        Assert.Equal(expected, b.Version);
+        Assert.Equal(expected, c.Version);
+    }
+
+    [Fact]
+    public async Task GetUiAsset_UnknownAsset_IsNotFound()
+    {
+        RegisterProbes(CreateTestProbe(), CreateTestProbe());
+        var plugin = Sys.ActorOf(UiPlugin.Props());
+
+        var chunk = await plugin.Ask<UiAssetChunk>(new GetUiAsset("nope.js", 0), TimeSpan.FromSeconds(3));
+
+        Assert.False(chunk.Found);
+        Assert.Empty(chunk.Data);
+        Assert.Equal(0, chunk.TotalLength);
+    }
+
+    [Fact]
+    public async Task GetUiAsset_OffsetAtOrPastTheEnd_AnswersAnEmptyChunk()
+    {
+        RegisterProbes(CreateTestProbe(), CreateTestProbe());
+        var plugin = Sys.ActorOf(UiPlugin.Props());
+
+        var chunk = await plugin.Ask<UiAssetChunk>(new GetUiAsset("fixture.js", 500_000), TimeSpan.FromSeconds(3));
+
+        Assert.True(chunk.Found);
+        Assert.Empty(chunk.Data);
+        Assert.Equal(120_000, chunk.TotalLength);
+    }
+
+    [Fact]
+    public async Task EmbeddedUiAssets_ListsAssetsWithVersions()
+    {
+        RegisterProbes(CreateTestProbe(), CreateTestProbe());
+        var plugin = Sys.ActorOf(UiPlugin.Props());
+
+        var assets = await plugin.Ask<Dictionary<string, string>>(new UiPlugin.GetAssets(), TimeSpan.FromSeconds(3));
+
+        Assert.Equal(VersionOf(FixtureBytes()), Assert.Single(assets, a => a.Key == "fixture.js").Value);
+    }
+
+    // A card whose asset is not embedded (worker built without its UI) is left out of the
+    // manifest; an embedded one is announced with its version.
+    [Fact]
+    public void Registration_DeclaresOnlyCardsWhoseAssetIsEmbedded_WithVersion()
+    {
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, CreateTestProbe());
+
+        Sys.ActorOf(UiPlugin.Props());
+
+        var reg = pluginRegistry.ExpectMsg<RegisterPlugin>();
+        var card = Assert.Single(reg.Manifest!.Ui!.Cards);
+        Assert.Equal("fixture.js", card.Asset);
+        Assert.Equal("tv", card.DeviceClass);
+        Assert.Equal(VersionOf(FixtureBytes()), card.Version);
+    }
+
+    [Fact]
+    public void Registration_WithoutEmbeddedCards_DeclaresNoUi()
+    {
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, CreateTestProbe());
+
+        Sys.ActorOf(ManifestPlugin.Props());
+
+        Assert.Null(pluginRegistry.ExpectMsg<RegisterPlugin>().Manifest!.Ui);
+    }
 }

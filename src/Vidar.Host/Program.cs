@@ -34,6 +34,7 @@ builder.Services.AddSingleton<IHistoryRepository>(new MongoHistoryRepository(dat
 builder.Services.AddSingleton<IApplicationConfigRepository>(new MongoApplicationConfigRepository(database));
 builder.Services.AddSingleton<IPluginManifestRepository>(new MongoPluginManifestRepository(database));
 builder.Services.AddSingleton<IWebhookRouteCache, WebhookRouteCache>();
+builder.Services.AddSingleton<Vidar.Host.Api.PluginUiAssetCache>();
 // VIDAR_COMMAND_VALIDATION = enforce (default) | warn, read once at startup.
 builder.Services.AddSingleton(Vidar.Host.Api.CommandValidationOptions.FromEnvironment());
 builder.Services.AddSingleton<IWebhookPayloadRepository>(new MongoWebhookPayloadRepository(database));

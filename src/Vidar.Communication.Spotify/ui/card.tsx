@@ -1,6 +1,8 @@
+// Delivered by this plugin: built to ui/dist/card.js (npm run build), embedded in the worker and
+// served by the host. It imports only the plugin SDK — see docs/plugin-ui.md.
 import React from 'react';
-import type { Device } from '../types';
-import { SliderControl } from './SliderControl';
+import { defineCard, SliderControl } from '@vidar/plugin-sdk';
+import type { Device } from '@vidar/plugin-sdk';
 
 // Two Spotify cards behind one dispatcher:
 //  - The central "Spotify Player" device (nativeId "player") → global now-playing + transport + a
@@ -334,7 +336,7 @@ function SpeakerCard({ state, cmd }: { state: Props['state']; cmd: Props['cmd'] 
   );
 }
 
-export function SpotifyPlayerCard({ device, state, cmd }: Props) {
+function SpotifyPlayerCard({ device, state, cmd }: Props) {
   // The central "Spotify Player" device exposes a `zone` (device-picker) capability; per-speaker
   // devices expose `active` instead. Dispatch on that (the accepted-device API doesn't carry nativeId).
   const isCentral = device.capabilities?.some(c => c.key === 'zone') ?? false;
@@ -408,3 +410,6 @@ const playBtnStyle: React.CSSProperties = {
   width: 56, height: 56, padding: 0, borderRadius: '50%',
   display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
 };
+
+// The card module's one export: the host calls it to draw the card into the device page.
+export const mount = defineCard(SpotifyPlayerCard);

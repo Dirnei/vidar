@@ -1,0 +1,4 @@
+# Plugin card projects (src/*/ui): their dependencies are installed and their output is built
+# inside the image (see the `ui` stage of the worker Dockerfiles), never taken from the host.
+src/*/ui/node_modules
+src/*/ui/dist

@@ -106,4 +106,36 @@ public sealed class PluginManifestBsonTests
         Assert.Null(back.Manifest.OAuth);
         Assert.Null(back.Manifest.Settings[0].Options);
     }
+
+    [Fact]
+    public void ManifestDocument_WithUiCards_RoundTripsThroughBson_AndLoadsWithoutThem()
+    {
+        BsonClassMapRegistration.Register();
+
+        var doc = new PluginManifestDocument
+        {
+            Id = "tv",
+            Manifest = new PluginManifest(
+                "TV", "T", "", new List<PluginField>(), new List<PluginAction>(),
+                Ui: new PluginUi(new List<PluginUiCard>
+                {
+                    new("card.js", DeviceClass: "tv", Version: "0123456789abcdef"),
+                    new("extra.js", CapabilityTypes: new List<string> { "media.volume" },
+                        CoversAll: false, Covers: new List<string> { "media.volume" }),
+                })),
+        };
+
+        var bson = doc.ToBsonDocument();
+        var back = BsonSerializer.Deserialize<PluginManifestDocument>(bson);
+
+        Assert.Equal(2, back.Manifest.Ui!.Cards.Count);
+        Assert.Equal(new PluginUiCard("card.js", DeviceClass: "tv", Version: "0123456789abcdef"), back.Manifest.Ui.Cards[0]);
+        Assert.False(back.Manifest.Ui.Cards[1].CoversAll);
+        Assert.Equal(new[] { "media.volume" }, back.Manifest.Ui.Cards[1].CapabilityTypes);
+        Assert.Equal(new[] { "media.volume" }, back.Manifest.Ui.Cards[1].Covers);
+
+        // A manifest stored before the UI section existed.
+        bson["Manifest"].AsBsonDocument.Remove("Ui");
+        Assert.Null(BsonSerializer.Deserialize<PluginManifestDocument>(bson).Manifest.Ui);
+    }
 }

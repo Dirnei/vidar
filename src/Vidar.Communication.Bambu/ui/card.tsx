@@ -1,5 +1,8 @@
+// Delivered by this plugin: built to ui/dist/card.js (npm run build), embedded in the worker and
+// served by the host. It imports only the plugin SDK — see docs/plugin-ui.md.
 import React, { useEffect, useState } from 'react';
-import type { Device } from '../types';
+import { defineCard, snapshotUrl } from '@vidar/plugin-sdk';
+import type { Device } from '@vidar/plugin-sdk';
 
 // One consolidated view for a Bambu Lab printer. The hero fuses the live plate (camera snapshot)
 // with the build progress; temperatures, filament (AMS) and controls sit quietly around it. Matches
@@ -63,7 +66,7 @@ const sectionLabelStyle: React.CSSProperties = {
 };
 const dividerStyle: React.CSSProperties = { height: 1, background: 'var(--border-subtle)', margin: '18px 0' };
 
-export function BambuPrinterCard({ device, state, cmd }: Props) {
+function BambuPrinterCard({ device, state, cmd }: Props) {
   const [plateKey, setPlateKey] = useState(0);
   const [plateError, setPlateError] = useState(false);
   const [plateLoading, setPlateLoading] = useState(true);
@@ -85,7 +88,7 @@ export function BambuPrinterCard({ device, state, cmd }: Props) {
   const hasError = state['has_error'] === true;
   const hmsError = state['hms_error'] ? String(state['hms_error']) : null;
 
-  const plateSrc = `/api/devices/${device.id}/snapshot?t=${plateKey}`;
+  const plateSrc = `${snapshotUrl(device.id)}?t=${plateKey}`;
   const has = (k: string) => device.capabilities.some(c => c.key === k) || state[k] !== undefined;
 
   // AMS trays present in state (ams_tray_{n}_type/_color/_remain)
@@ -346,3 +349,6 @@ function Reading({ label, value, unit, dot }: { label: string; value: number | n
     </div>
   );
 }
+
+// The card module's one export: the host calls it to draw the card into the device page.
+export const mount = defineCard(BambuPrinterCard);

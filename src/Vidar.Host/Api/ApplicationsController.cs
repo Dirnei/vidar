@@ -219,7 +219,7 @@ public sealed class ApplicationsController : ControllerBase
             DeviceCount: status?.DeviceCount ?? 0,
             Settings: SettingsSecrets.Redact(config?.Settings ?? new Dictionary<string, string>(), secretKeys),
             ErrorMessage: status?.ErrorMessage,
-            Manifest: ManifestResponse.From(manifest),
+            Manifest: ManifestResponse.From(manifest, id),
             // The detail line belongs to a live announcement: none while the plugin is not running.
             Detail: status is null || status.Status == ApplicationStatusActor.UnreachableStatus ? null : status.Detail);
     }

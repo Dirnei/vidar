@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { ExpertModeProvider } from './components/ExpertMode';
 import { HealthProvider } from './health/HealthContext';
+import { ManifestsProvider } from './cards/ManifestsContext';
 import { Layout } from './components/Layout';
 
 // Route-level code splitting: only the shell + the landing page are in the initial
@@ -28,6 +29,7 @@ export default function App() {
   return (
     <ExpertModeProvider>
       <HealthProvider>
+      <ManifestsProvider>
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<Layout />}>
@@ -42,6 +44,7 @@ export default function App() {
           </Route>
         </Routes>
       </BrowserRouter>
+      </ManifestsProvider>
       </HealthProvider>
     </ExpertModeProvider>
   );

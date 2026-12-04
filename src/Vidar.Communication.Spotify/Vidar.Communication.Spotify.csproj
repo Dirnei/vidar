@@ -13,4 +13,15 @@
     <ProjectReference Include="..\Vidar.Core\Vidar.Core.csproj" />
   </ItemGroup>
 
+  <!-- The device card this plugin delivers: ui/ is a small Vite project (npm run build) whose
+       output is embedded for PluginActorBase to serve. Nothing in ui/ is a project item, and the
+       build does not need Node: without ui/dist/card.js the worker simply declares no card. -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);ui/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="ui/dist/card.js" LogicalName="ui.card.js" Condition="Exists('ui/dist/card.js')" />
+  </ItemGroup>
+
 </Project>

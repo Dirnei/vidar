@@ -27,17 +27,47 @@ public sealed record ManifestResponse(
     List<ManifestFieldResponse> DeviceSettings,
     // Named explicitly: the default camel-casing of "OAuth" is "oAuth", which the frontend
     // (reading `manifest.oauth`) would never see.
-    [property: System.Text.Json.Serialization.JsonPropertyName("oauth")] ManifestOAuthResponse? OAuth)
+    [property: System.Text.Json.Serialization.JsonPropertyName("oauth")] ManifestOAuthResponse? OAuth,
+    // Always present; an integration without cards has an empty list.
+    [property: System.Text.Json.Serialization.JsonPropertyName("ui")] ManifestUiResponse Ui)
 {
-    public static ManifestResponse From(PluginManifest manifest) => new(
+    // The application id is part of the address each UI card is served under.
+    public static ManifestResponse From(PluginManifest manifest, string applicationId) => new(
         manifest.DisplayName,
         manifest.Icon,
         manifest.Description,
         manifest.Settings.Select(ManifestFieldResponse.From).ToList(),
         manifest.Actions.Select(ManifestActionResponse.From).ToList(),
         (manifest.DeviceSettings ?? new List<PluginField>()).Select(ManifestFieldResponse.From).ToList(),
-        manifest.OAuth is null ? null : new ManifestOAuthResponse(manifest.OAuth.AuthorizeEndpoint, manifest.OAuth.Scopes));
+        manifest.OAuth is null ? null : new ManifestOAuthResponse(manifest.OAuth.AuthorizeEndpoint, manifest.OAuth.Scopes),
+        ManifestUiResponse.From(manifest.Ui, applicationId));
 }
+
+public sealed record ManifestUiResponse(List<ManifestUiCardResponse> Cards)
+{
+    // A card without a version cannot be addressed (the version is part of its address) and is
+    // left out; the plugin base class stamps one on every card whose asset it embeds.
+    public static ManifestUiResponse From(PluginUi? ui, string applicationId) => new(
+        (ui?.Cards ?? new List<PluginUiCard>())
+            .Where(c => !string.IsNullOrEmpty(c.Version))
+            .Select(c => new ManifestUiCardResponse(
+                c.Asset,
+                $"/api/applications/{Uri.EscapeDataString(applicationId)}/ui/{Uri.EscapeDataString(c.Version!)}/{Uri.EscapeDataString(c.Asset)}",
+                c.DeviceClass,
+                c.CapabilityTypes?.ToList(),
+                c.CoversAll,
+                c.Covers?.ToList()))
+            .ToList());
+}
+
+// `Url` is ready to import: it contains the asset's content version, so it changes with the asset.
+public sealed record ManifestUiCardResponse(
+    string Asset,
+    string Url,
+    string? DeviceClass,
+    List<string>? CapabilityTypes,
+    bool CoversAll,
+    List<string>? Covers);
 
 public sealed record ManifestOAuthResponse(string AuthorizeEndpoint, string Scopes);
 
