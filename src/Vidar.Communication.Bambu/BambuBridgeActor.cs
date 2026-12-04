@@ -30,6 +30,11 @@ public sealed class BambuBridgeActor : PluginActorBase
                     new("host", "Printer IP", Placeholder: "Printer IP (e.g. 192.168.1.50)", Required: true),
                     new("accessCode", "Access code", Placeholder: "Access code (from printer LAN screen)", Secret: true, Required: true),
                 }),
+        },
+        DeviceSettings: new List<PluginField>
+        {
+            new("host", "Host / IP", Placeholder: "192.168.1.50",
+                Help: "The printer's network address. Change it when the printer got a new IP."),
         });
 
     protected override PluginManifest Manifest => ManifestDefinition;
@@ -69,12 +74,6 @@ public sealed class BambuBridgeActor : PluginActorBase
         {
             if (_children.TryGetValue(cmd.NativeId, out var child)) child.Forward(cmd);
             else Log.Warning("No Bambu child for {NativeId}", cmd.NativeId);
-        });
-
-        Receive<CaptureSnapshot>(msg =>
-        {
-            if (_children.TryGetValue(msg.NativeId, out var child)) child.Forward(msg); // preserve ask sender
-            else Sender.Tell(new SnapshotResult(null));
         });
 
         Receive<ProbeResult>(r =>
@@ -138,6 +137,12 @@ public sealed class BambuBridgeActor : PluginActorBase
             failure: ex => new ProbeResult(host, accessCode, null, null, null, ex.Message, replyTo));
     }
 
+    protected override void OnCaptureSnapshot(CaptureSnapshot request)
+    {
+        if (_children.TryGetValue(request.NativeId, out var child)) child.Forward(request); // preserve ask sender
+        else Sender.Tell(new SnapshotResult(null, "Printer is not connected"));
+    }
+
     protected override void OnPluginRegistered(bool enabled, Dictionary<string, string> settings,
         List<RegisterDeviceForPolling> registrations)
     {
@@ -183,9 +188,9 @@ public sealed class BambuBridgeActor : PluginActorBase
 
     private static BambuConfig ConfigFromRegistration(RegisterDeviceForPolling reg)
     {
-        var s = reg.Settings ?? new Dictionary<string, string>();
+        var s = reg.Settings;
         return new BambuConfig(
-            s.GetValueOrDefault("host", reg.Host),
+            s.GetValueOrDefault("host", ""),
             reg.NativeId, // serial
             s.GetValueOrDefault("accessCode", ""),
             s.GetValueOrDefault("model", ""),

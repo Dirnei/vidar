@@ -29,4 +29,16 @@ public sealed class PluginManifestTests
     {
         Assert.Equal(Array.Empty<string>(), Manifest.Actions.Select(a => a.Id));
     }
+
+    // The host's OAuth endpoints serve exactly the plugins that declare the flow. The declared
+    // values equal the defaults of the two settings fields that can override them.
+    [Fact]
+    public void Manifest_DeclaresOAuth_WithTheDefaultEndpointAndScopes()
+    {
+        Assert.NotNull(Manifest.OAuth);
+        Assert.Equal("https://api.home-connect.com/security/oauth/authorize", Manifest.OAuth!.AuthorizeEndpoint);
+        Assert.Equal("IdentifyAppliance Monitor Settings Control", Manifest.OAuth.Scopes);
+        Assert.Equal(Manifest.Settings.Single(f => f.Key == "oauthAuthorizeEndpoint").DefaultValue, Manifest.OAuth.AuthorizeEndpoint);
+        Assert.Equal(Manifest.Settings.Single(f => f.Key == "oauthScopes").DefaultValue, Manifest.OAuth.Scopes);
+    }
 }

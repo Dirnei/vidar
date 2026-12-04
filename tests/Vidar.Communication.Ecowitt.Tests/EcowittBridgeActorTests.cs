@@ -133,7 +133,7 @@ public sealed class EcowittBridgeActorTests : TestKit
 
         // The user adopts the station: the host registers PASSKEY -> the real device id.
         var adoptedId = Guid.NewGuid();
-        bridge.Tell(new RegisterDeviceForPolling(adoptedId, "ecowitt", passkey, "", 0, []), TestActor);
+        bridge.Tell(new RegisterDeviceForPolling(adoptedId, "ecowitt", passkey, [], new Dictionary<string, string>()), TestActor);
 
         // The next payload must now route state to the adopted device, not the synthetic id.
         bridge.Tell(new EcowittBridgeActor.PayloadReceived(payload), TestActor);

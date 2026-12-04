@@ -9,11 +9,7 @@ using Vidar.Core.Sharding;
 using Vidar.Core.Plugins;
 using Vidar.Core.Webhooks;
 using Vidar.Host.Actors;
-using Vidar.Host.Dreo;
-using Vidar.Host.Dyson;
-using Vidar.Host.Loxone;
 using Vidar.Host.Persistence;
-using Vidar.Host.Roborock;
 using Vidar.Host.Webhooks;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -45,24 +41,6 @@ builder.Services.AddSingleton<IWebhookEventRepository>(new MongoWebhookEventRepo
 builder.Services.AddSingleton<IThresholdRuleRepository>(new MongoThresholdRuleRepository(database));
 builder.Services.AddSingleton<IThresholdEventLogRepository>(new MongoThresholdEventLogRepository(database));
 builder.Services.AddSingleton<IRoomMappingRepository>(new MongoRoomMappingRepository(database));
-builder.Services.AddHttpClient<DysonCloudClient>(c =>
-    c.BaseAddress = new Uri("https://appapi.cp.dyson.com"));
-var roborock2mqttUrl = Environment.GetEnvironmentVariable("ROBOROCK2MQTT_URL") ?? "http://roborock2mqtt:8895";
-builder.Services.AddHttpClient<IRoborockAuth, SidecarRoborockAuth>(c =>
-    c.BaseAddress = new Uri(roborock2mqttUrl));
-var dreo2mqttUrl = Environment.GetEnvironmentVariable("DREO2MQTT_URL") ?? "http://dreo2mqtt:8896";
-builder.Services.AddHttpClient<IDreoAuth, SidecarDreoAuth>(c =>
-    c.BaseAddress = new Uri(dreo2mqttUrl));
-var loxone2mqttUrl = Environment.GetEnvironmentVariable("LOXONE2MQTT_URL") ?? "http://loxone2mqtt:8897";
-builder.Services.AddHttpClient<ILoxoneSidecar, LoxoneSidecar>(c =>
-    c.BaseAddress = new Uri(loxone2mqttUrl));
-builder.Services.AddHttpClient("protect", client =>
-{
-    client.Timeout = TimeSpan.FromSeconds(15);
-}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
-{
-    ServerCertificateCustomValidationCallback = (_, _, _, _) => true
-});
 builder.Services.AddControllers()
     .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 

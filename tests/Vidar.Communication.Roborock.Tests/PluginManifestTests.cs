@@ -27,6 +27,16 @@ public sealed class PluginManifestTests
     [Fact]
     public void Manifest_Actions()
     {
-        Assert.Equal(Array.Empty<string>(), Manifest.Actions.Select(a => a.Id));
+        Assert.Equal(new[] { "sign-in", "sign-in-code", "enter-code" }, Manifest.Actions.Select(a => a.Id));
+        Assert.Equal(
+            new[] { PluginActionKind.General, PluginActionKind.General, PluginActionKind.Step },
+            Manifest.Actions.Select(a => a.Kind));
+
+        Assert.Equal(new[] { "email", "password" }, Manifest.Actions[0].Inputs.Select(i => i.Key));
+        Assert.True(Manifest.Actions[0].Inputs[1].IsSecret);
+        Assert.Equal(new[] { "email" }, Manifest.Actions[1].Inputs.Select(i => i.Key));
+        // The code step asks only for the code; the email is carried from the previous step.
+        Assert.Equal(new[] { "code" }, Manifest.Actions[2].Inputs.Select(i => i.Key));
+        Assert.All(Manifest.Actions.SelectMany(a => a.Inputs), i => Assert.True(i.Required));
     }
 }

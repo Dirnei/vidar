@@ -9,10 +9,26 @@ context: |
   connect natively. New integrations follow a fixed onboarding convention
   (worker + PluginActorBase + Discover -> DiscoveryManager -> accept -> child actor).
   A plugin describes itself with a manifest (PluginActorBase.Manifest: display name, icon,
-  description, settings fields, actions); the host and the frontend render it and hold no
-  per-integration list. Adding a device by address is a manifest action of kind AddDevice
-  handled in the worker's OnAction, not a host endpoint or a hand-written frontend form.
-  Only multi-step account flows still need a frontend onboarding wizard.
+  description, settings fields, actions, per-device settings, OAuth); the host and the frontend
+  render it and hold no per-integration list, endpoint, client or wizard. Everything
+  integration-specific lives in the worker:
+  - Adding a device by address is a manifest action of kind AddDevice handled in OnAction.
+  - Signing in to a vendor account or controller is a General action handled in OnAction; a
+    multi-step flow (emailed code, ...) returns PluginActionResult.Next naming a Step action
+    plus the values to carry into it, and the frontend's one generic ActionDialog walks it.
+    The worker talks to the vendor cloud or its *2mqtt sidecar itself (sidecar URL from the
+    worker's own env), off the actor thread with PipeTo.
+  - What a sign-in yields (tokens, device lists) is stored with SaveSettings; the host merges it
+    into the plugin's settings and answers with IntegrationConfigChanged. A save from the UI
+    only replaces manifest-declared settings keys, so plugin-owned keys survive it.
+  - SetStatusDetail puts a line on the application card ("Connected as ... - 3 devices");
+    AnnounceManifest refreshes the manifest while running (choices of a Select input).
+  - A camera answers CaptureSnapshot (OnCaptureSnapshot); the host only relays it.
+  - Per-device settings a user may edit are declared as manifest DeviceSettings; a device's
+    address etc. reach the worker in RegisterDeviceForPolling.Settings.
+  - External rooms: put externalRoomId / externalRoomName / externalScope into discovery
+    metadata (ExternalRoomLabels); mapping to Vidar rooms is generic (/api/room-mappings).
+  - OAuth redirect flow: declare PluginManifest.OAuth; the host serves authorize/callback.
   Conventions: conventional commits, linear git history, tests in tests/ mirroring src/.
 
 # Per-artifact rules (optional)

@@ -58,6 +58,62 @@ public static class DataMigration
         await MigrateDiscoveredDevicesAsync(db);
         await MigrateThresholdRulesAsync(db);
         await MigrateThresholdEventLogsAsync(db);
+        await MigrateExternalRoomLabelsAsync(db);
+    }
+
+    // Room labels were first written under names of the one integration that had rooms. They are
+    // generic now (Vidar.Core.Model.ExternalRoomLabels). Rename them in accepted devices
+    // (Settings) and discovered devices (Metadata) and add the scope, which equals the `serial`
+    // those entries already carry. Idempotent: a document without the old keys and with a scope
+    // is left untouched. Stored room mappings need no change - they are keyed by the same serial
+    // and room id values. To roll back, rename the two keys back (the scope key is harmless).
+    public const string LegacyRoomIdKey = "loxoneRoomUuid";
+    public const string LegacyRoomNameKey = "loxoneRoomName";
+
+    public static async Task MigrateExternalRoomLabelsAsync(IMongoDatabase db)
+    {
+        await MigrateExternalRoomLabelsAsync(db.GetCollection<BsonDocument>("devices"), "Settings");
+        await MigrateExternalRoomLabelsAsync(db.GetCollection<BsonDocument>("discoveredDevices"), "Metadata");
+    }
+
+    private static async Task MigrateExternalRoomLabelsAsync(IMongoCollection<BsonDocument> collection, string field)
+    {
+        var docs = await collection.Find(FilterDefinition<BsonDocument>.Empty).ToListAsync();
+        foreach (var doc in docs)
+        {
+            if (!doc.Contains(field) || !doc[field].IsBsonDocument) continue;
+            if (!RenameExternalRoomLabels(doc[field].AsBsonDocument)) continue;
+            await collection.ReplaceOneAsync(Builders<BsonDocument>.Filter.Eq("_id", doc["_id"]), doc);
+        }
+    }
+
+    /// <summary>
+    /// Converts one settings/metadata document in place; returns whether anything changed. A
+    /// generic label that is already present wins over the legacy one.
+    /// </summary>
+    public static bool RenameExternalRoomLabels(BsonDocument labels)
+    {
+        var changed = false;
+        changed |= Rename(labels, LegacyRoomIdKey, Vidar.Core.Model.ExternalRoomLabels.RoomId);
+        changed |= Rename(labels, LegacyRoomNameKey, Vidar.Core.Model.ExternalRoomLabels.RoomName);
+
+        // The scope is the serial of the controller the room belongs to.
+        if (labels.Contains(Vidar.Core.Model.ExternalRoomLabels.RoomId)
+            && !labels.Contains(Vidar.Core.Model.ExternalRoomLabels.Scope)
+            && labels.TryGetValue("serial", out var serial) && serial.IsString && serial.AsString.Length > 0)
+        {
+            labels[Vidar.Core.Model.ExternalRoomLabels.Scope] = serial.AsString;
+            changed = true;
+        }
+        return changed;
+
+        static bool Rename(BsonDocument doc, string from, string to)
+        {
+            if (!doc.Contains(from)) return false;
+            if (!doc.Contains(to)) doc[to] = doc[from];
+            doc.Remove(from);
+            return true;
+        }
     }
 
     /// <summary>

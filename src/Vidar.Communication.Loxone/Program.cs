@@ -18,6 +18,11 @@ var mqttHost = Environment.GetEnvironmentVariable("VIDAR_MQTT_HOST") ?? "emqx";
 var mqttPort = int.Parse(Environment.GetEnvironmentVariable("VIDAR_MQTT_PORT") ?? "1883");
 var baseTopic = Environment.GetEnvironmentVariable("VIDAR_LOXONE_BASE_TOPIC") ?? "loxone2mqtt";
 
+// Adding a Miniserver is validated through the sidecar's /auth endpoint (it owns the token
+// protocol); this worker stores the resulting Miniserver list through the host.
+var loxone2mqttUrl = Environment.GetEnvironmentVariable("LOXONE2MQTT_URL") ?? "http://loxone2mqtt:8897";
+var loxoneSidecar = new LoxoneSidecar(new HttpClient { BaseAddress = new Uri(loxone2mqttUrl) });
+
 builder.Services.AddAkka("vidar", (configBuilder, sp) =>
 {
     configBuilder.AddHocon(Vidar.Core.ClusterDefaults.SplitBrainResolverHocon, HoconAddMode.Prepend);
@@ -34,7 +39,7 @@ builder.Services.AddAkka("vidar", (configBuilder, sp) =>
         .WithSingletonProxy<PluginRegistry>("plugin-registry", new ClusterSingletonOptions { Role = "host" })
         .WithActors((system, registry, resolver) =>
         {
-            system.ActorOf(LoxoneBridgeActor.Props(mqttHost, mqttPort, baseTopic), "loxone-bridge");
+            system.ActorOf(LoxoneBridgeActor.Props(mqttHost, mqttPort, baseTopic, loxoneSidecar), "loxone-bridge");
         });
 });
 

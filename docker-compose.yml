@@ -27,8 +27,6 @@ services:
       - VIDAR_HOSTNAME=vidar-host
       - VIDAR_MONGO_CONNECTION=mongodb://mongodb:27017
       - VIDAR_MONGO_DATABASE=vidar
-      - DREO2MQTT_URL=http://dreo2mqtt:8896
-      - LOXONE2MQTT_URL=http://loxone2mqtt:8897
       # Command validation: enforce (default) rejects a command that does not match its
       # capability with 400; warn logs the violation and forwards the command unchanged.
       # - VIDAR_COMMAND_VALIDATION=warn
@@ -178,7 +176,8 @@ services:
         condition: service_healthy
     restart: unless-stopped
     # Roborock vacuums are bridged to the local MQTT broker by the standalone roborock2mqtt
-    # sidecar (local-first/cloud-fallback via python-roborock). This worker consumes that broker.
+    # sidecar (local-first/cloud-fallback via python-roborock). This worker consumes that broker
+    # and runs the account sign-in through the sidecar's auth endpoints (ROBOROCK2MQTT_URL).
     environment:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-roborock
@@ -186,6 +185,7 @@ services:
       - VIDAR_MQTT_HOST=emqx
       - VIDAR_MQTT_PORT=1883
       - VIDAR_ROBOROCK_BASE_TOPIC=roborock2mqtt
+      - ROBOROCK2MQTT_URL=http://roborock2mqtt:8895
 
   roborock2mqtt:
     build:
@@ -196,7 +196,8 @@ services:
     # Standalone Roborock account -> MQTT bridge, like dyson2mqtt. Reads account creds + device
     # manifest from Mongo (populated by Vidar onboarding) and republishes device state to the
     # broker under roborock2mqtt/<duid>. ROBOROCK_ONBOARD_HTTP=1 also serves the onboarding
-    # auth endpoints the host calls at http://roborock2mqtt:8895 (see ROBOROCK2MQTT_URL).
+    # auth endpoints the vidar-comm-roborock worker calls at http://roborock2mqtt:8895
+    # (see ROBOROCK2MQTT_URL there).
     environment:
       - MQTT_HOST=emqx
       - MQTT_PORT=1883
@@ -236,7 +237,8 @@ services:
         condition: service_healthy
     restart: unless-stopped
     # Dreo ceiling fans are cloud-only. The standalone dreo2mqtt sidecar bridges them
-    # onto the local broker via the Dreo cloud WebSocket; this worker consumes that broker.
+    # onto the local broker via the Dreo cloud WebSocket; this worker consumes that broker and
+    # runs the account sign-in through the sidecar's auth endpoint (DREO2MQTT_URL).
     environment:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-dreo
@@ -244,6 +246,7 @@ services:
       - VIDAR_MQTT_HOST=emqx
       - VIDAR_MQTT_PORT=1883
       - VIDAR_DREO_BASE_TOPIC=dreo2mqtt
+      - DREO2MQTT_URL=http://dreo2mqtt:8896
 
   vidar-comm-spotify:
     build:
@@ -291,7 +294,7 @@ services:
     # Standalone Dreo cloud (WebSocket) -> MQTT bridge, like dyson2mqtt. Reads the account
     # token + device manifest from Mongo (populated by Vidar onboarding) and republishes each
     # fan's state to dreo2mqtt/<serial>. DREO_ONBOARD_HTTP=1 also serves the onboarding auth
-    # endpoint the host calls at http://dreo2mqtt:8896 (see DREO2MQTT_URL).
+    # endpoint the vidar-comm-dreo worker calls at http://dreo2mqtt:8896 (see DREO2MQTT_URL there).
     environment:
       - MQTT_HOST=emqx
       - MQTT_PORT=1883
@@ -314,7 +317,8 @@ services:
         condition: service_healthy
     restart: unless-stopped
     # Loxone Miniservers are reached over a local WebSocket; the standalone loxone2mqtt sidecar
-    # bridges them onto the local broker. This worker consumes that broker.
+    # bridges them onto the local broker. This worker consumes that broker and validates a
+    # Miniserver that is being added through the sidecar's onboarding endpoint (LOXONE2MQTT_URL).
     environment:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-loxone
@@ -322,6 +326,7 @@ services:
       - VIDAR_MQTT_HOST=emqx
       - VIDAR_MQTT_PORT=1883
       - VIDAR_LOXONE_BASE_TOPIC=loxone2mqtt
+      - LOXONE2MQTT_URL=http://loxone2mqtt:8897
 
   loxone2mqtt:
     build:
@@ -332,7 +337,8 @@ services:
     # Standalone Loxone Miniserver (local WebSocket) -> MQTT bridge, like dreo2mqtt. Reads the
     # Miniserver credentials + structure from Mongo (populated by Vidar onboarding) and republishes
     # each control's state to loxone2mqtt/<serial>/<uuid>. LOXONE_ONBOARD_HTTP=1 also serves the
-    # onboarding endpoint the host calls at http://loxone2mqtt:8897 (see LOXONE2MQTT_URL).
+    # onboarding endpoint the vidar-comm-loxone worker calls at http://loxone2mqtt:8897
+    # (see LOXONE2MQTT_URL there).
     environment:
       - MQTT_HOST=emqx
       - MQTT_PORT=1883

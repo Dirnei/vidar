@@ -9,7 +9,7 @@ public class SamsungBridgeActorTests
     public void ConfigFromRegistration_reads_settings()
     {
         var reg = new RegisterDeviceForPolling(
-            Guid.NewGuid(), "samsung", "dev1", "192.0.2.10", 0, new(),
+            Guid.NewGuid(), "samsung", "dev1", new(),
             new Dictionary<string, string>
             {
                 ["host"] = "192.0.2.10",
@@ -42,20 +42,20 @@ public class SamsungBridgeActorTests
         if (stored is not null) settings["frameTv"] = stored;
 
         var reg = new RegisterDeviceForPolling(
-            Guid.NewGuid(), "samsung", "dev3", "192.0.2.30", 0, new(), settings);
+            Guid.NewGuid(), "samsung", "dev3", new(), settings);
 
         Assert.Equal(expected, SamsungBridgeActor.ConfigFromRegistration(reg).FrameTv);
     }
 
     [Fact]
-    public void ConfigFromRegistration_falls_back_to_host_and_nativeid()
+    public void ConfigFromRegistration_without_settings_has_no_host_and_falls_back_to_nativeid()
     {
         var reg = new RegisterDeviceForPolling(
-            Guid.NewGuid(), "samsung", "dev2", "192.0.2.20", 0, new(), null);
+            Guid.NewGuid(), "samsung", "dev2", new(), new Dictionary<string, string>());
 
         var cfg = SamsungBridgeActor.ConfigFromRegistration(reg);
 
-        Assert.Equal("192.0.2.20", cfg.Host);
+        Assert.Equal("", cfg.Host);
         Assert.Equal("dev2", cfg.DeviceId);
         Assert.Equal("dev2", cfg.Name);
         Assert.Equal("", cfg.Token);

@@ -3,6 +3,7 @@ using Akka.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using NSubstitute;
 using Vidar.Core.Capabilities;
+using Vidar.Core.Messages;
 using Vidar.Core.Model;
 using Vidar.Core.Plugins;
 using Vidar.Host.Api;
@@ -94,6 +95,36 @@ public class DiscoveredDevicesControllerTests
         Assert.Equal(DeviceClasses.Light, list.Single(d => d.NativeId == "lamp").DeviceClass);
         Assert.Equal(DeviceClasses.Unknown, list.Single(d => d.NativeId == "mystery").DeviceClass);
     }
+
+    // On accept the plugin gets the device's stored settings (the discovered metadata plus the
+    // overlay) and nothing picked out per plugin: a Shelly's address and generation reach it the
+    // same way any other plugin's values do.
+    [Theory]
+    [InlineData("shelly")]
+    [InlineData("anything-else")]
+    public async Task Configure_RegistersDeviceWithItsStoredSettings_ForAnyPlugin(string pluginId)
+    {
+        var (controller, deviceRepo, discoveredId, registry) = DiscoveredControllerTestFactory.Seed(pluginId,
+            new Dictionary<string, string>
+            {
+                ["host"] = "10.0.0.7", ["generation"] = "1", ["friendly_name"] = "Lamp",
+            });
+
+        await controller.Configure(discoveredId, new ConfigureDeviceRequest("Lamp", Guid.Empty));
+
+        var saved = deviceRepo.LastCreated!;
+        Assert.Equal("10.0.0.7", saved.Settings["host"]);
+        Assert.Equal("1", saved.Settings["generation"]);
+        Assert.Equal("Lamp", saved.Settings["friendly_name"]);
+
+        registry.Received(1).Tell(
+            Arg.Is<RouteToPlugin>(r => r.PluginId == pluginId
+                && ((RegisterDeviceForPolling)r.Message).DeviceId == saved.Id
+                && ((RegisterDeviceForPolling)r.Message).Settings["host"] == "10.0.0.7"
+                && ((RegisterDeviceForPolling)r.Message).Settings["generation"] == "1"
+                && ((RegisterDeviceForPolling)r.Message).Settings["friendly_name"] == "Lamp"),
+            Arg.Any<IActorRef>());
+    }
 }
 
 internal static class DiscoveredControllerTestFactory
@@ -153,19 +184,26 @@ internal static class DiscoveredControllerTestFactory
 
     public static (DiscoveredDevicesController controller, FakeDeviceRepo deviceRepo, Guid discoveredId) SeedDyson()
     {
+        var (controller, deviceRepo, discoveredId, _) = Seed("dyson", new Dictionary<string, string>
+        {
+            ["serial"] = "X6P-EU-SKA0802A",
+            ["productType"] = "358K",
+            ["mqttPassword"] = "secret-pw",
+        });
+        return (controller, deviceRepo, discoveredId);
+    }
+
+    public static (DiscoveredDevicesController controller, FakeDeviceRepo deviceRepo, Guid discoveredId, IActorRef registry)
+        Seed(string pluginId, Dictionary<string, string> metadata)
+    {
         var discoveredId = Guid.NewGuid();
         var discoveredDevice = new DiscoveredDevice
         {
             Id = discoveredId,
-            CommunicationType = "dyson",
+            CommunicationType = pluginId,
             NativeId = "X6P-EU-SKA0802A",
             Capabilities = new List<CapabilityDescriptor>(),
-            Metadata = new Dictionary<string, string>
-            {
-                ["serial"] = "X6P-EU-SKA0802A",
-                ["productType"] = "358K",
-                ["mqttPassword"] = "secret-pw",
-            },
+            Metadata = metadata,
             DiscoveredAt = DateTime.UtcNow,
         };
 
@@ -181,6 +219,6 @@ internal static class DiscoveredControllerTestFactory
         var mappingRepo = new Vidar.Host.Tests.Persistence.InMemoryRoomMappingRepository();
         var controller = new DiscoveredDevicesController(discoveredRepo, deviceRepo, pluginRegistryProvider, mappingRepo);
 
-        return (controller, deviceRepo, discoveredId);
+        return (controller, deviceRepo, discoveredId, actorRef);
     }
 }

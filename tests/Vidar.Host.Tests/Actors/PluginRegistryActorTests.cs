@@ -163,7 +163,7 @@ public sealed class PluginRegistryActorTests : TestKit
         registry.Tell(new RegisterPlugin("shelly", pluginProbe));
         pluginProbe.ExpectMsg<PluginRegistered>();
 
-        var reg = new RegisterDeviceForPolling(Guid.NewGuid(), "shelly", "dev1", "192.168.1.5", 2, [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }]);
+        var reg = new RegisterDeviceForPolling(Guid.NewGuid(), "shelly", "dev1", [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }], new Dictionary<string, string> { ["host"] = "192.168.1.5", ["generation"] = "2" });
         registry.Tell(new RouteToPlugin("shelly", reg));
 
         pluginProbe.ExpectMsg<RegisterDeviceForPolling>(msg => msg.NativeId == "dev1");
@@ -248,5 +248,161 @@ public sealed class PluginRegistryActorTests : TestKit
         pluginProbe.Reply(new PluginActionResult(PluginActionOutcome.Ok, "done"));
 
         Assert.Equal("done", (await ask).Message);
+    }
+
+    // ── Plugin-owned settings (UpdatePluginSettings) ────────────────────────
+
+    [Fact]
+    public async Task UpdatePluginSettings_RemovesSetsEnables_Upserts_AndNotifiesPlugin()
+    {
+        _deviceRepo.GetAllAsync().Returns(new List<DeviceConfiguration>());
+        var stored = new ApplicationConfig
+        {
+            Id = "dreo", Name = "Dreo", Enabled = false,
+            Settings = new Dictionary<string, string>
+            {
+                ["keep"] = "kept",
+                ["account.token"] = "old",
+                ["stale"] = "gone",
+            },
+        };
+        _appRepo.GetByIdAsync("dreo").Returns(stored);
+        ApplicationConfig? saved = null;
+        await _appRepo.UpsertAsync(Arg.Do<ApplicationConfig>(c => saved = c));
+
+        var registry = CreateActor();
+        var pluginProbe = CreateTestProbe();
+        registry.Tell(new RegisterPlugin("dreo", pluginProbe));
+        pluginProbe.ExpectMsg<PluginRegistered>();
+
+        registry.Tell(new UpdatePluginSettings("dreo",
+            new Dictionary<string, string> { ["account.token"] = "new", ["account.email"] = "a@b.c" },
+            new List<string> { "stale" },
+            Enabled: true), pluginProbe);
+
+        var changed = pluginProbe.ExpectMsg<IntegrationConfigChanged>(TimeSpan.FromSeconds(5));
+        Assert.Equal("dreo", changed.IntegrationId);
+        Assert.True(changed.Enabled);
+        Assert.Equal(new Dictionary<string, string>
+        {
+            ["keep"] = "kept",
+            ["account.token"] = "new",
+            ["account.email"] = "a@b.c",
+        }, changed.Settings);
+
+        Assert.NotNull(saved);
+        Assert.True(saved!.Enabled);
+        Assert.Equal(changed.Settings, saved.Settings);
+        Assert.Equal("Dreo", saved.Name);
+    }
+
+    [Fact]
+    public async Task UpdatePluginSettings_WithoutEnabled_LeavesEnabledFlagAlone()
+    {
+        _deviceRepo.GetAllAsync().Returns(new List<DeviceConfiguration>());
+        _appRepo.GetByIdAsync("dreo").Returns(new ApplicationConfig { Id = "dreo", Name = "Dreo", Enabled = false });
+
+        var registry = CreateActor();
+        var pluginProbe = CreateTestProbe();
+        registry.Tell(new RegisterPlugin("dreo", pluginProbe));
+        pluginProbe.ExpectMsg<PluginRegistered>();
+
+        registry.Tell(new UpdatePluginSettings("dreo", new Dictionary<string, string> { ["k"] = "v" }), pluginProbe);
+
+        var changed = pluginProbe.ExpectMsg<IntegrationConfigChanged>(TimeSpan.FromSeconds(5));
+        Assert.False(changed.Enabled);
+        Assert.Equal("v", changed.Settings["k"]);
+    }
+
+    [Fact]
+    public async Task UpdatePluginSettings_NoStoredConfig_CreatesIt()
+    {
+        _deviceRepo.GetAllAsync().Returns(new List<DeviceConfiguration>());
+        _appRepo.GetByIdAsync("dreo").Returns((ApplicationConfig?)null);
+        ApplicationConfig? saved = null;
+        await _appRepo.UpsertAsync(Arg.Do<ApplicationConfig>(c => saved = c));
+
+        var registry = CreateActor();
+        var pluginProbe = CreateTestProbe();
+        registry.Tell(new RegisterPlugin("dreo", pluginProbe));
+        pluginProbe.ExpectMsg<PluginRegistered>();
+
+        registry.Tell(new UpdatePluginSettings("dreo",
+            new Dictionary<string, string> { ["account.token"] = "tok" }, Enabled: true), pluginProbe);
+
+        var changed = pluginProbe.ExpectMsg<IntegrationConfigChanged>(TimeSpan.FromSeconds(5));
+        Assert.True(changed.Enabled);
+        Assert.Equal("tok", changed.Settings["account.token"]);
+        Assert.NotNull(saved);
+        Assert.Equal("dreo", saved!.Id);
+        Assert.Equal(ApplicationType.Provider, saved.ApplicationType);
+    }
+
+    // ── Runtime manifest refresh ────────────────────────────────────────────
+
+    [Fact]
+    public async Task RegisterPlugin_ManifestOnly_UpsertsManifest_WithoutRegistrations()
+    {
+        _deviceRepo.GetAllAsync().Returns(new List<DeviceConfiguration>());
+        _appRepo.GetByIdAsync("loxone").Returns((ApplicationConfig?)null);
+        var first = new PluginManifest("Loxone", "L", "", new List<PluginField>(), new List<PluginAction>());
+        var second = new PluginManifest("Loxone", "L", "", new List<PluginField>(), new List<PluginAction>
+        {
+            new("remove-miniserver", "Remove", PluginActionKind.General, new List<PluginField>()),
+        });
+
+        var registry = CreateActor();
+        var pluginProbe = CreateTestProbe();
+        registry.Tell(new RegisterPlugin("loxone", pluginProbe, first));
+        pluginProbe.ExpectMsg<PluginRegistered>(TimeSpan.FromSeconds(5));
+
+        registry.Tell(new RegisterPlugin("loxone", pluginProbe, second, ManifestOnly: true));
+
+        pluginProbe.ExpectNoMsg(TimeSpan.FromMilliseconds(500));
+        await _manifestRepo.Received(1).UpsertAsync("loxone", second);
+
+        // The plugin is still routable afterwards.
+        registry.Tell(new RouteToPlugin("loxone", "ping"));
+        pluginProbe.ExpectMsg<string>(s => s == "ping");
+    }
+
+    // ── Registration shape ──────────────────────────────────────────────────
+
+    // The host hands every plugin the device's own settings and interprets none of them: no
+    // plugin gets a "host" or "generation" argument picked out for it.
+    [Theory]
+    [InlineData("shelly")]
+    [InlineData("anything-else")]
+    public void RegisterPlugin_RegistrationsCarryTheDevicesSettings_ForAnyPlugin(string pluginId)
+    {
+        var settings = new Dictionary<string, string>
+        {
+            ["host"] = "192.168.1.10", ["generation"] = "1", ["friendly_name"] = "Lamp",
+        };
+        _deviceRepo.GetAllAsync().Returns(new List<DeviceConfiguration>
+        {
+            new() { Id = Guid.NewGuid(), Name = "D", CommunicationType = pluginId, NativeId = "n1", Capabilities = [], Settings = settings },
+        });
+        _appRepo.GetByIdAsync(pluginId).Returns((ApplicationConfig?)null);
+
+        var registry = CreateActor();
+        registry.Tell(new RegisterPlugin(pluginId, TestActor));
+
+        var reg = Assert.Single(ExpectMsg<PluginRegistered>(TimeSpan.FromSeconds(5)).Registrations);
+        Assert.Equal("n1", reg.NativeId);
+        Assert.Equal(settings, reg.Settings);
+    }
+
+    // ── Snapshots ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public void RouteToPlugin_SnapshotForUnregisteredPlugin_RepliesEmptyResult()
+    {
+        var registry = CreateActor();
+        registry.Tell(new RouteToPlugin("nonexistent", new CaptureSnapshot("cam-1")));
+
+        var result = ExpectMsg<SnapshotResult>(TimeSpan.FromSeconds(3));
+        Assert.Null(result.Jpeg);
+        Assert.False(string.IsNullOrWhiteSpace(result.Reason));
     }
 }

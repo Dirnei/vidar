@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
+using Vidar.Core.Messages;
 using Vidar.Core.Plugins;
 
 namespace Vidar.Core.Tests.Plugins;
@@ -64,5 +65,123 @@ public sealed class PluginManifestTests
         Assert.True(back.Settings[1].IsSecret);
         Assert.Equal(PluginActionKind.AddDevice, back.Actions[0].Kind);
         Assert.Equal("host", back.Actions[0].Inputs[0].Key);
+    }
+
+    // ── Extensions: all optional, so manifests written before them are unchanged ──
+
+    [Fact]
+    public void NewMembers_DefaultToAbsent()
+    {
+        var manifest = new PluginManifest("X", "", "", new List<PluginField>(), new List<PluginAction>());
+        Assert.Null(manifest.DeviceSettings);
+        Assert.Null(manifest.OAuth);
+        Assert.Null(PluginManifest.Default("x").DeviceSettings);
+        Assert.Null(PluginManifest.Default("x").OAuth);
+
+        Assert.Null(new PluginField("host", "Host").Options);
+
+        var result = new PluginActionResult(PluginActionOutcome.Ok, "done");
+        Assert.Null(result.Details);
+        Assert.Null(result.Next);
+    }
+
+    // Enum members are appended, never reordered: the numeric value is what crosses the cluster
+    // and what is stored with the manifest.
+    [Fact]
+    public void EnumMembers_KeepTheirValues_NewOnesAreAppended()
+    {
+        Assert.Equal(0, (int)PluginFieldType.Text);
+        Assert.Equal(1, (int)PluginFieldType.Password);
+        Assert.Equal(2, (int)PluginFieldType.Number);
+        Assert.Equal(3, (int)PluginFieldType.Boolean);
+        Assert.Equal(4, (int)PluginFieldType.Select);
+
+        Assert.Equal(0, (int)PluginActionKind.General);
+        Assert.Equal(1, (int)PluginActionKind.AddDevice);
+        Assert.Equal(2, (int)PluginActionKind.Step);
+    }
+
+    [Fact]
+    public void SelectField_IsNotSecretByItself()
+    {
+        Assert.False(new PluginField("region", "Region", PluginFieldType.Select,
+            Options: new List<PluginFieldOption> { new("EU", "Europe") }).IsSecret);
+    }
+
+    private static readonly JsonSerializerSettings WireSettings = new() { TypeNameHandling = TypeNameHandling.All };
+
+    private static void AssertOnlyCoreAndSystemTypeNames(string json)
+    {
+        var typeNames = Regex.Matches(json, "\"\\$type\":\"([^\"]+)\"").Select(m => m.Groups[1].Value).ToList();
+        Assert.NotEmpty(typeNames);
+        Assert.All(typeNames, name =>
+            Assert.True(name.StartsWith("Vidar.Core.") || name.StartsWith("System."), $"unexpected wire type: {name}"));
+        Assert.DoesNotContain(typeNames, name => name.Contains('<'));
+    }
+
+    [Fact]
+    public void ExtendedManifest_RoundTripsThroughNewtonsoft_WithOnlyCoreAndSystemTypeNames()
+    {
+        var manifest = new PluginManifest(
+            "Example", "E", "An example",
+            new List<PluginField>(),
+            new List<PluginAction>
+            {
+                new("sign-in", "Sign in", PluginActionKind.General,
+                    new List<PluginField>
+                    {
+                        new("region", "Region", PluginFieldType.Select, DefaultValue: "EU",
+                            Options: new List<PluginFieldOption> { new("EU", "Europe"), new("US", "United States") }),
+                        new("email", "Email", Required: true),
+                    }),
+                new("verify", "Verify", PluginActionKind.Step,
+                    new List<PluginField> { new("code", "Code", Required: true) }),
+            },
+            DeviceSettings: new List<PluginField> { new("host", "Host / IP") },
+            OAuth: new PluginOAuth("https://example.test/authorize", "a b"));
+
+        var json = JsonConvert.SerializeObject(manifest, WireSettings);
+        AssertOnlyCoreAndSystemTypeNames(json);
+
+        var back = JsonConvert.DeserializeObject<PluginManifest>(json, WireSettings)!;
+        var region = back.Actions[0].Inputs[0];
+        Assert.Equal(PluginFieldType.Select, region.Type);
+        Assert.Equal(new[] { new PluginFieldOption("EU", "Europe"), new PluginFieldOption("US", "United States") }, region.Options);
+        Assert.Equal(PluginActionKind.Step, back.Actions[1].Kind);
+        Assert.Equal("host", Assert.Single(back.DeviceSettings!).Key);
+        Assert.Equal(new PluginOAuth("https://example.test/authorize", "a b"), back.OAuth);
+    }
+
+    [Fact]
+    public void ActionResultWithDetailsAndNext_RoundTripsThroughNewtonsoft_WithOnlyCoreAndSystemTypeNames()
+    {
+        var result = new PluginActionResult(PluginActionOutcome.Ok, "Code sent",
+            new List<string> { "one", "two" },
+            new PluginActionNext("verify", new Dictionary<string, string> { ["email"] = "a@b.c", ["challengeId"] = "c1" }));
+
+        var json = JsonConvert.SerializeObject(result, WireSettings);
+        AssertOnlyCoreAndSystemTypeNames(json);
+
+        var back = JsonConvert.DeserializeObject<PluginActionResult>(json, WireSettings)!;
+        Assert.Equal(new[] { "one", "two" }, back.Details);
+        Assert.Equal("verify", back.Next!.ActionId);
+        Assert.Equal("c1", back.Next.Values["challengeId"]);
+    }
+
+    [Fact]
+    public void UpdatePluginSettings_RoundTripsThroughNewtonsoft_WithOnlyCoreAndSystemTypeNames()
+    {
+        var msg = new UpdatePluginSettings("dreo",
+            new Dictionary<string, string> { ["account.token"] = "tok" },
+            new List<string> { "stale" }, Enabled: true);
+
+        var json = JsonConvert.SerializeObject(msg, WireSettings);
+        AssertOnlyCoreAndSystemTypeNames(json);
+
+        var back = JsonConvert.DeserializeObject<UpdatePluginSettings>(json, WireSettings)!;
+        Assert.Equal("dreo", back.PluginId);
+        Assert.Equal("tok", back.Set["account.token"]);
+        Assert.Equal(new[] { "stale" }, back.Remove);
+        Assert.True(back.Enabled);
     }
 }

@@ -34,6 +34,11 @@ public sealed class ShellyBridgeActor : PluginActorBase
                 {
                     new("host", "IP address", Placeholder: "Shelly IP address (e.g. 192.168.1.42)", Required: true),
                 }),
+        },
+        DeviceSettings: new List<PluginField>
+        {
+            new("host", "Host / IP", Placeholder: "192.168.1.42",
+                Help: "The device's network address. Change it when the device got a new IP."),
         });
 
     protected override PluginManifest Manifest => ManifestDefinition;
@@ -44,12 +49,6 @@ public sealed class ShellyBridgeActor : PluginActorBase
     public ShellyBridgeActor(ShellyHttpClient httpClient)
     {
         _httpClient = httpClient;
-
-        Receive<RegisterShellyDevice>(msg =>
-        {
-            _devices[msg.Device.NativeId] = msg.Device;
-            Log.Info("Registered Shelly device: {NativeId} at {Host}", msg.Device.NativeId, msg.Device.Host);
-        });
 
         Receive<PollTick>(_ => PollAllDevices());
         Receive<PollSucceeded>(HandlePollSucceeded);
@@ -256,17 +255,21 @@ public sealed class ShellyBridgeActor : PluginActorBase
         RegisterDeviceForPolling registration)
     {
         var channel = ParseChannel(registration.NativeId);
+        // Address and generation live in the device's stored settings (written at discovery;
+        // the address is editable on the device page). A missing generation means Gen2+.
+        var host = registration.Settings.GetValueOrDefault("host", "");
+        int.TryParse(registration.Settings.GetValueOrDefault("generation", "0"), out var generation);
         _devices[registration.NativeId] = new ShellyDevice
         {
             NativeId = registration.NativeId,
-            Host = registration.Host,
-            Generation = registration.Generation,
+            Host = host,
+            Generation = generation,
             Channel = channel,
             Capabilities = registration.Capabilities,
             VidarDeviceId = registration.DeviceId
         };
         Log.Info("Registered Shelly device for polling: {NativeId} at {Host} (Gen{Gen}, cover/channel {Channel})",
-            registration.NativeId, registration.Host, registration.Generation, channel);
+            registration.NativeId, host, generation, channel);
     }
 
     // Multi-channel devices use a "MAC-<channel>" NativeId. Single-channel devices keep the bare
@@ -467,5 +470,3 @@ public sealed class ShellyBridgeActor : PluginActorBase
     private sealed record ProbeCompleted(
         string Host, IActorRef ReplyTo, List<ShellyProbeResult>? Devices, Exception? Error);
 }
-
-public sealed record RegisterShellyDevice(ShellyDevice Device);

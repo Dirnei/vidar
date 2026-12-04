@@ -16,14 +16,57 @@ public sealed class DysonBridgeActor : PluginActorBase
     public static readonly PluginManifest ManifestDefinition = new(
         "Dyson",
         "\U0001F300",
-        "Dyson Connected devices via Dyson cloud account. Use the Connect wizard to authenticate and add your fans and purifiers.",
+        "Dyson Connected devices via Dyson cloud account. Use Sign in to authenticate and add your fans and purifiers.",
         new List<PluginField>(),
-        new List<PluginAction>());
+        new List<PluginAction>
+        {
+            new("sign-in", "Sign in", PluginActionKind.General,
+                new List<PluginField>
+                {
+                    // Dyson's `country` parameter expects an ISO 3166-1 alpha-2 country code, not a
+                    // region grouping; an invalid value is rejected with an empty 400. China uses a
+                    // separate API host and is intentionally absent.
+                    new("region", "Region", PluginFieldType.Select, DefaultValue: "DE", Required: true,
+                        Options: new List<PluginFieldOption>
+                        {
+                            new("DE", "Germany"), new("AT", "Austria"), new("CH", "Switzerland"),
+                            new("GB", "United Kingdom"), new("IE", "Ireland"), new("FR", "France"),
+                            new("NL", "Netherlands"), new("BE", "Belgium"), new("IT", "Italy"),
+                            new("ES", "Spain"), new("SE", "Sweden"), new("NO", "Norway"),
+                            new("DK", "Denmark"), new("FI", "Finland"), new("PL", "Poland"),
+                            new("US", "United States"), new("CA", "Canada"), new("AU", "Australia"),
+                            new("NZ", "New Zealand"), new("JP", "Japan"), new("SG", "Singapore"),
+                        }),
+                    new("email", "Dyson account email", Placeholder: "you@example.com", Required: true),
+                },
+                "Dyson will email a one-time code to verify your account."),
+            new("verify", "Verify", PluginActionKind.Step,
+                new List<PluginField>
+                {
+                    new("password", "Password", PluginFieldType.Password, Placeholder: "Dyson account password", Required: true),
+                    new("otp", "One-time code", Placeholder: "6-digit code from email", Required: true),
+                },
+                "Enter your Dyson account password and the code from the email."),
+        });
 
     protected override PluginManifest Manifest => ManifestDefinition;
 
     public static Akka.Actor.Props Props(string brokerHost, int brokerPort, string baseTopic) =>
-        Akka.Actor.Props.Create(() => new DysonBridgeActor(brokerHost, brokerPort, baseTopic));
+        Akka.Actor.Props.Create(() => new DysonBridgeActor(brokerHost, brokerPort, baseTopic, null));
+
+    // With the MyDyson cloud client the "sign-in" / "verify" actions work.
+    public static Akka.Actor.Props Props(string brokerHost, int brokerPort, string baseTopic, DysonCloudClient cloud) =>
+        Akka.Actor.Props.Create(() => new DysonBridgeActor(brokerHost, brokerPort, baseTopic, cloud));
+
+    // Ceiling for one sign-in step; below the host's 20 s action timeout so the user gets this
+    // plugin's own message.
+    private static readonly TimeSpan SignInTimeout = TimeSpan.FromSeconds(15);
+
+    private readonly DysonCloudClient? _cloud;
+
+    // Outcomes of the two sign-in steps, back on the actor thread.
+    private sealed record ChallengeIssued(string Region, string Email, string? ChallengeId, Exception? Error, IActorRef ReplyTo);
+    private sealed record VerifyCompleted(string Email, string? Token, IReadOnlyList<DysonDevice>? Devices, Exception? Error, IActorRef ReplyTo);
 
     private readonly string _brokerHost;
     private readonly int _brokerPort;
@@ -44,8 +87,9 @@ public sealed class DysonBridgeActor : PluginActorBase
     // Kept as a field so status can be republished from callbacks that have no settings.
     private bool _onboarded;
 
-    public DysonBridgeActor(string brokerHost, int brokerPort, string baseTopic)
+    public DysonBridgeActor(string brokerHost, int brokerPort, string baseTopic, DysonCloudClient? cloud = null)
     {
+        _cloud = cloud;
         _brokerHost = brokerHost;
         _brokerPort = brokerPort;
         _baseTopic = baseTopic;
@@ -57,6 +101,9 @@ public sealed class DysonBridgeActor : PluginActorBase
             else
                 Log.Warning("No Dyson child actor for NativeId {NativeId}", cmd.NativeId);
         });
+
+        Receive<ChallengeIssued>(HandleChallengeIssued);
+        Receive<VerifyCompleted>(HandleVerifyCompleted);
 
         // Finding 1 fix: spawn the replacement child only AFTER the old one has fully terminated
         Receive<Terminated>(msg =>
@@ -80,11 +127,175 @@ public sealed class DysonBridgeActor : PluginActorBase
         });
     }
 
+    // ── Sign-in ─────────────────────────────────────────────────────────────
+
+    // Two steps. "sign-in" asks Dyson to email a one-time code and names "verify" as follow-up,
+    // carrying region, email and the challenge id through the client. "verify" exchanges password
+    // + code for the account token and reads the account's devices. Both run off the actor
+    // thread; the reply target travels with the result. Input values are never logged.
+    protected override void OnAction(InvokePluginAction action)
+    {
+        if (action.ActionId is not ("sign-in" or "verify"))
+        {
+            base.OnAction(action);
+            return;
+        }
+
+        var region = action.Values.GetValueOrDefault("region", "").Trim();
+        var email = action.Values.GetValueOrDefault("email", "").Trim();
+        if (region.Length == 0 || email.Length == 0)
+        {
+            Sender.Tell(new PluginActionResult(PluginActionOutcome.Error, "Region and email are required"));
+            return;
+        }
+        if (_cloud is null)
+        {
+            Sender.Tell(new PluginActionResult(PluginActionOutcome.Error, "Sign-in is not available in this worker"));
+            return;
+        }
+
+        var replyTo = Sender;
+        var cloud = _cloud;
+
+        if (action.ActionId == "sign-in")
+        {
+            Log.Info("Requesting a MyDyson sign-in code");
+            BeginAsync(cloud, region, email).PipeTo(Self,
+                success: challengeId => new ChallengeIssued(region, email, challengeId, null, replyTo),
+                failure: ex => new ChallengeIssued(region, email, null, ex, replyTo));
+            return;
+        }
+
+        var password = action.Values.GetValueOrDefault("password", "");
+        var otp = action.Values.GetValueOrDefault("otp", "").Trim();
+        var challengeId = action.Values.GetValueOrDefault("challengeId", "").Trim();
+        if (password.Length == 0 || otp.Length == 0)
+        {
+            Sender.Tell(new PluginActionResult(PluginActionOutcome.Error, "Password and one-time code are required"));
+            return;
+        }
+        if (challengeId.Length == 0)
+        {
+            Sender.Tell(new PluginActionResult(PluginActionOutcome.Error, "The sign-in was not started. Start again with Sign in."));
+            return;
+        }
+
+        Log.Info("Verifying the MyDyson sign-in");
+        VerifyAsync(cloud, region, email, password, challengeId, otp).PipeTo(Self,
+            success: r => new VerifyCompleted(email, r.Token, r.Devices, null, replyTo),
+            failure: ex => new VerifyCompleted(email, null, null, ex, replyTo));
+    }
+
+    private static async Task<string> BeginAsync(DysonCloudClient cloud, string region, string email)
+    {
+        using var cts = new CancellationTokenSource(SignInTimeout);
+        return await cloud.BeginLoginAsync(region, email, cts.Token);
+    }
+
+    private static async Task<(string Token, IReadOnlyList<DysonDevice> Devices)> VerifyAsync(
+        DysonCloudClient cloud, string region, string email, string password, string challengeId, string otp)
+    {
+        using var cts = new CancellationTokenSource(SignInTimeout);
+        var token = await cloud.VerifyLoginAsync(region, email, password, challengeId, otp, cts.Token);
+        var devices = await cloud.GetDevicesAsync(token, cts.Token);
+        return (token, devices);
+    }
+
+    private void HandleChallengeIssued(ChallengeIssued msg)
+    {
+        if (msg.ChallengeId is null)
+        {
+            Log.Warning("MyDyson sign-in (begin) failed: {Error}", msg.Error?.GetType().Name);
+            msg.ReplyTo.Tell(new PluginActionResult(PluginActionOutcome.Error, DescribeSignInError(msg.Error)));
+            return;
+        }
+
+        msg.ReplyTo.Tell(new PluginActionResult(PluginActionOutcome.Ok,
+            $"Code sent to {msg.Email}",
+            Next: new PluginActionNext("verify", new Dictionary<string, string>
+            {
+                ["region"] = msg.Region,
+                ["email"] = msg.Email,
+                ["challengeId"] = msg.ChallengeId,
+            })));
+    }
+
+    private void HandleVerifyCompleted(VerifyCompleted msg)
+    {
+        if (msg.Token is null || msg.Devices is null)
+        {
+            Log.Warning("MyDyson sign-in (verify) failed: {Error}", msg.Error?.GetType().Name);
+            msg.ReplyTo.Tell(new PluginActionResult(PluginActionOutcome.Error, DescribeVerifyError(msg.Error)));
+            return;
+        }
+
+        // Stored through the host; the result comes back as IntegrationConfigChanged, which is
+        // where the manifest is re-read and the devices are announced (OnConfigChanged).
+        SaveSettings(BuildAccountSettings(msg.Email, msg.Token, msg.Devices), enabled: true);
+
+        var count = msg.Devices.Count;
+        var details = new List<string>();
+        foreach (var d in msg.Devices)
+            details.Add($"{d.Name} ({d.ProductType})");
+        msg.ReplyTo.Tell(new PluginActionResult(PluginActionOutcome.Ok,
+            $"Dyson connected. Found {count} Dyson device{(count == 1 ? "" : "s")} - configure {(count == 1 ? "it" : "each")} in Setup to assign it to a room.",
+            details));
+    }
+
+    /// <summary>
+    /// The settings a successful sign-in stores. Keys and value shapes are what the bridge and the
+    /// dyson2mqtt sidecar read; do not rename them - existing accounts depend on them.
+    /// </summary>
+    public static Dictionary<string, string> BuildAccountSettings(
+        string email, string token, IReadOnlyList<DysonDevice> devices) =>
+        new Dictionary<string, string>
+        {
+            ["account.token"] = token,
+            ["account.email"] = email,
+            ["account.manifest"] = JsonSerializer.Serialize(devices.Select(d => new
+            {
+                serial = d.Serial, productType = d.ProductType, name = d.Name, variant = d.Variant,
+            })),
+        };
+
+    /// <summary>What the user is told when a sign-in step fails, by upstream status.</summary>
+    public static string DescribeSignInError(Exception? error) => error switch
+    {
+        HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests } =>
+            "Dyson temporarily rate-limited the request. Wait a few minutes and try again.",
+        HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden } =>
+            "Dyson rejected the sign-in request. Re-check the email/region, or wait a moment and retry.",
+        OperationCanceledException => "Dyson cloud is unreachable. Check your network connection and try again.",
+        HttpRequestException { StatusCode: null } => "Dyson cloud is unreachable. Check your network connection and try again.",
+        HttpRequestException ex => ex.Message,
+        _ => "The Dyson sign-in failed unexpectedly. Check the dyson worker's log.",
+    };
+
+    /// <summary>As <see cref="DescribeSignInError"/>, but a rejection at this step means a wrong password or code.</summary>
+    public static string DescribeVerifyError(Exception? error) => error switch
+    {
+        HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden } =>
+            "Wrong password or code. Check your credentials and the email code.",
+        _ => DescribeSignInError(error),
+    };
+
+    /// <summary>The line shown on the application card, derived from the stored account.</summary>
+    public static string DescribeAccount(bool enabled, IReadOnlyDictionary<string, string> settings)
+    {
+        if (!enabled || !settings.TryGetValue("account.email", out var email) || string.IsNullOrWhiteSpace(email))
+            return "Account not connected - use Sign in";
+        var count = 0;
+        if (settings.TryGetValue("account.manifest", out var m) && !string.IsNullOrWhiteSpace(m))
+            try { using var doc = JsonDocument.Parse(m); count = doc.RootElement.GetArrayLength(); } catch { }
+        return $"Connected as {email} \u00B7 {count} device{(count == 1 ? "" : "s")}";
+    }
+
     // ── PluginActorBase overrides ───────────────────────────────────────────
 
     protected override void OnPluginRegistered(bool enabled, Dictionary<string, string> settings,
         List<RegisterDeviceForPolling> registrations)
     {
+        SetStatusDetail(DescribeAccount(enabled, settings));
         RefreshManifest(settings);
 
         // Restore accepted devices that were persisted before this actor started
@@ -99,6 +310,7 @@ public sealed class DysonBridgeActor : PluginActorBase
 
     protected override void OnConfigChanged(bool enabled, Dictionary<string, string> settings)
     {
+        SetStatusDetail(DescribeAccount(enabled, settings));
         if (!enabled)
         {
             PublishStatus("stopped", 0);

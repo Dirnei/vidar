@@ -65,6 +65,17 @@ public sealed class BambuBridgeActorTests : TestKit
         Assert.True(action.Inputs[1].IsSecret);
     }
 
+    // The device page offers exactly the per-device settings a plugin declares; changing one
+    // re-registers the device, and this bridge takes the new address from the registration.
+    [Fact]
+    public void Manifest_DeclaresHostAsDeviceSetting()
+    {
+        var host = Assert.Single(BambuBridgeActor.ManifestDefinition.DeviceSettings!);
+        Assert.Equal("host", host.Key);
+        Assert.Equal(PluginFieldType.Text, host.Type);
+        Assert.False(host.IsSecret);
+    }
+
     [Fact]
     public void AddDevice_ProbeSucceeds_DiscoversPrinterAndRepliesOk()
     {
@@ -123,5 +134,33 @@ public sealed class BambuBridgeActorTests : TestKit
         bridge.Tell(new InvokePluginAction("nope", new Dictionary<string, string>()), TestActor);
 
         Assert.Equal(PluginActionOutcome.Error, ExpectMsg<PluginActionResult>(TimeSpan.FromSeconds(5)).Outcome);
+    }
+
+    // The host asks the owning plugin for a snapshot. The base class answers "no image" for any
+    // plugin; this bridge overrides that hook, and for a printer it has no connection to it says so.
+    [Fact]
+    public void CaptureSnapshot_ForUnknownPrinter_RepliesEmptyResultWithReason()
+    {
+        var bridge = CreateBridge((_, _) => throw new InvalidOperationException("not used"));
+
+        bridge.Tell(new CaptureSnapshot("NOPE"), TestActor);
+
+        var result = ExpectMsg<SnapshotResult>(TimeSpan.FromSeconds(5));
+        Assert.Null(result.Jpeg);
+        Assert.False(string.IsNullOrWhiteSpace(result.Reason));
+    }
+
+    // The address is read from the device's settings only; the registration has no Host field.
+    [Fact]
+    public void AddDevice_DiscoveredMetadata_CarriesHost()
+    {
+        var discovered = SubscribeToDiscovered();
+        var bridge = CreateBridge((host, code) => Task.FromResult(
+            new BambuBridgeActor.ProbeResult(host, code, "SER1", null, "{}", null)));
+
+        bridge.Tell(AddDevice("192.0.2.50", "code"), TestActor);
+        ExpectMsg<PluginActionResult>(TimeSpan.FromSeconds(5));
+
+        Assert.Equal("192.0.2.50", discovered.ExpectMsg<DeviceDiscovered>(TimeSpan.FromSeconds(5)).Metadata["host"]);
     }
 }

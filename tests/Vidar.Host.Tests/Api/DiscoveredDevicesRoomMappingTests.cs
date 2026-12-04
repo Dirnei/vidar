@@ -19,13 +19,13 @@ public class DiscoveredDevicesRoomMappingTests
     {
         var mappingRepo = new InMemoryRoomMappingRepository();
         var vidarRoom = Guid.NewGuid();
-        await mappingRepo.UpsertAsync(new RoomMapping { Id = Guid.NewGuid(), PluginId = "loxone", Serial = "AAA", ExternalRoomId = "r1", ExternalRoomName = "OG Kitchen", VidarRoomId = vidarRoom });
+        await mappingRepo.UpsertAsync(new RoomMapping { Id = Guid.NewGuid(), PluginId = "roomy", Serial = "AAA", ExternalRoomId = "r1", ExternalRoomName = "OG Kitchen", VidarRoomId = vidarRoom });
 
         var discovered = new DiscoveredDevice
         {
-            Id = Guid.NewGuid(), CommunicationType = "loxone", NativeId = "AAA/u1",
+            Id = Guid.NewGuid(), CommunicationType = "roomy", NativeId = "AAA/u1",
             Capabilities = new List<CapabilityDescriptor>(),
-            Metadata = new() { ["serial"] = "AAA", ["loxoneRoomUuid"] = "r1", ["loxoneRoomName"] = "OG Kitchen" },
+            Metadata = new() { ["externalScope"] = "AAA", ["externalRoomId"] = "r1", ["externalRoomName"] = "OG Kitchen" },
         };
         var deviceRepo = new FakeDeviceRepo();
         var controller = BuildController(discovered, deviceRepo, mappingRepo);
@@ -39,13 +39,13 @@ public class DiscoveredDevicesRoomMappingTests
     public async Task Explicit_room_id_overrides_mapping()
     {
         var mappingRepo = new InMemoryRoomMappingRepository();
-        await mappingRepo.UpsertAsync(new RoomMapping { Id = Guid.NewGuid(), PluginId = "loxone", Serial = "AAA", ExternalRoomId = "r1", ExternalRoomName = "OG Kitchen", VidarRoomId = Guid.NewGuid() });
+        await mappingRepo.UpsertAsync(new RoomMapping { Id = Guid.NewGuid(), PluginId = "roomy", Serial = "AAA", ExternalRoomId = "r1", ExternalRoomName = "OG Kitchen", VidarRoomId = Guid.NewGuid() });
         var explicitRoom = Guid.NewGuid();
         var discovered = new DiscoveredDevice
         {
-            Id = Guid.NewGuid(), CommunicationType = "loxone", NativeId = "AAA/u1",
+            Id = Guid.NewGuid(), CommunicationType = "roomy", NativeId = "AAA/u1",
             Capabilities = new List<CapabilityDescriptor>(),
-            Metadata = new() { ["serial"] = "AAA", ["loxoneRoomUuid"] = "r1" },
+            Metadata = new() { ["externalScope"] = "AAA", ["externalRoomId"] = "r1" },
         };
         var deviceRepo = new FakeDeviceRepo();
         var controller = BuildController(discovered, deviceRepo, mappingRepo);
@@ -53,6 +53,49 @@ public class DiscoveredDevicesRoomMappingTests
         await controller.Configure(discovered.Id, new ConfigureDeviceRequest("x", explicitRoom));
 
         Assert.Equal(explicitRoom, deviceRepo.Created.Single().RoomId);
+    }
+
+    // The labels are kept on the accepted device, so its room can be re-mapped later.
+    [Fact]
+    public async Task Configure_keeps_the_external_room_labels_in_device_settings()
+    {
+        var discovered = new DiscoveredDevice
+        {
+            Id = Guid.NewGuid(), CommunicationType = "roomy", NativeId = "AAA/u1",
+            Capabilities = new List<CapabilityDescriptor>(),
+            Metadata = new() { ["externalScope"] = "AAA", ["externalRoomId"] = "r1", ["externalRoomName"] = "OG Kitchen" },
+        };
+        var deviceRepo = new FakeDeviceRepo();
+        var controller = BuildController(discovered, deviceRepo, new InMemoryRoomMappingRepository());
+
+        await controller.Configure(discovered.Id, new ConfigureDeviceRequest("x", Guid.Empty));
+
+        var settings = deviceRepo.Created.Single().Settings;
+        Assert.Equal("AAA", settings["externalScope"]);
+        Assert.Equal("r1", settings["externalRoomId"]);
+        Assert.Equal("OG Kitchen", settings["externalRoomName"]);
+    }
+
+    // A mapping of another integration, or of another scope, must not apply.
+    [Theory]
+    [InlineData("other-plugin", "AAA")]
+    [InlineData("roomy", "BBB")]
+    public async Task Mapping_of_another_plugin_or_scope_is_not_applied(string mappingPlugin, string mappingScope)
+    {
+        var mappingRepo = new InMemoryRoomMappingRepository();
+        await mappingRepo.UpsertAsync(new RoomMapping { Id = Guid.NewGuid(), PluginId = mappingPlugin, Serial = mappingScope, ExternalRoomId = "r1", ExternalRoomName = "x", VidarRoomId = Guid.NewGuid() });
+        var discovered = new DiscoveredDevice
+        {
+            Id = Guid.NewGuid(), CommunicationType = "roomy", NativeId = "AAA/u1",
+            Capabilities = new List<CapabilityDescriptor>(),
+            Metadata = new() { ["externalScope"] = "AAA", ["externalRoomId"] = "r1" },
+        };
+        var deviceRepo = new FakeDeviceRepo();
+        var controller = BuildController(discovered, deviceRepo, mappingRepo);
+
+        await controller.Configure(discovered.Id, new ConfigureDeviceRequest("x", Guid.Empty));
+
+        Assert.Equal(Guid.Empty, deviceRepo.Created.Single().RoomId);
     }
 
     private static DiscoveredDevicesController BuildController(

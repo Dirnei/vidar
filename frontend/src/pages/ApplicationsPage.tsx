@@ -1,13 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { getApplications, getWebhookRoutes, saveApplication, invokeAction, dysonGetAccount, roborockGetAccount, dreoGetAccount, loxoneGetAccount, oauthAuthorize } from '../api/client';
+import { getApplications, getWebhookRoutes, saveApplication, invokeAction, oauthAuthorize } from '../api/client';
 import { subscribePluginHealth } from '../api/sse';
 import { useCoalescedReload } from '../utils/coalesce';
 import type { Application, PluginAction, PluginActionResult, PluginField, WebhookRoute } from '../types';
-import { ManifestForm, initialValues, firstMissingRequired } from '../components/ManifestForm';
-import { DysonOnboardingWizard } from './DysonOnboardingPage';
-import { RoborockOnboardingWizard } from './RoborockOnboardingPage';
-import { DreoOnboardingWizard } from './DreoOnboardingPage';
-import { LoxoneOnboardingWizard, LoxoneRoomMappingSection } from './LoxoneOnboardingPage';
+import { ManifestForm, initialValues } from '../components/ManifestForm';
+import { ActionDialog } from '../components/ActionDialog';
+import { RoomMappingSection } from '../components/RoomMappingSection';
 
 // ---- Status colors ----
 
@@ -124,16 +122,6 @@ const actionsRowStyle: React.CSSProperties = {
   alignItems: 'center',
   gap: 10,
   marginTop: 4,
-};
-
-const dysonLinkStyle: React.CSSProperties = {
-  background: 'none',
-  border: 'none',
-  padding: 0,
-  fontSize: 12,
-  fontFamily: 'var(--font-body)',
-  color: 'var(--accent-primary)',
-  cursor: 'pointer',
 };
 
 // ---- Helpers ----
@@ -262,8 +250,9 @@ interface ApplicationCardProps {
 
 const EMPTY_FIELDS: PluginField[] = [];
 
-// Everything the card shows about an integration — name, icon, description, settings fields and
-// action buttons — comes from the manifest the integration declares.
+// Everything the card shows about an integration — name, icon, description, status detail,
+// settings fields, action buttons, the authorize control and the room-mapping section — follows
+// what the integration declares or reports. Nothing here is chosen by integration name.
 function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) {
   const fields = app.manifest?.settings ?? EMPTY_FIELDS;
   const icon = app.manifest?.icon || FALLBACK_ICON;
@@ -272,47 +261,15 @@ function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) 
 
   const [enabled, setEnabled] = useState(app.enabled);
   const [settings, setSettings] = useState<Record<string, string>>(() => initialValues(fields, app.settings));
-  // General actions: which one is asking for its inputs, which one is running, and the last result.
-  const [openAction, setOpenAction] = useState<PluginAction | null>(null);
-  const [actionValues, setActionValues] = useState<Record<string, string>>({});
+  // General actions: one with inputs runs in a dialog (through any follow-up steps); one without
+  // runs on click, and its result is shown on the card.
+  const [dialogAction, setDialogAction] = useState<PluginAction | null>(null);
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const [actionResult, setActionResult] = useState<PluginActionResult | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [showDysonWizard, setShowDysonWizard] = useState(false);
-  const [dysonAccount, setDysonAccount] = useState<{ connected: boolean; email?: string; deviceCount?: number } | null>(null);
-  const [showRoborockWizard, setShowRoborockWizard] = useState(false);
-  const [roborockAccount, setRoborockAccount] = useState<{ connected: boolean; email?: string; deviceCount?: number } | null>(null);
-  const [showDreoWizard, setShowDreoWizard] = useState(false);
-  const [dreoAccount, setDreoAccount] = useState<{ connected: boolean; email?: string; deviceCount?: number } | null>(null);
-  const [showLoxoneWizard, setShowLoxoneWizard] = useState(false);
-  const [loxoneAccount, setLoxoneAccount] = useState<{ connected: boolean; miniservers: { serial: string; host: string }[] } | null>(null);
-
-  // Fetch Dyson account info once (and when wizard completes)
-  useEffect(() => {
-    if (app.id !== 'dyson') return;
-    dysonGetAccount().then(setDysonAccount).catch(() => setDysonAccount(null));
-  }, [app.id, showDysonWizard]);
-
-  // Fetch Roborock account info once (and when wizard completes)
-  useEffect(() => {
-    if (app.id !== 'roborock') return;
-    roborockGetAccount().then(setRoborockAccount).catch(() => setRoborockAccount(null));
-  }, [app.id, showRoborockWizard]);
-
-  // Fetch Dreo account info once (and when wizard completes)
-  useEffect(() => {
-    if (app.id !== 'dreo') return;
-    dreoGetAccount().then(setDreoAccount).catch(() => setDreoAccount(null));
-  }, [app.id, showDreoWizard]);
-
-  // Fetch Loxone Miniserver list once (and when wizard completes)
-  useEffect(() => {
-    if (app.id !== 'loxone') return;
-    loxoneGetAccount().then(setLoxoneAccount).catch(() => setLoxoneAccount(null));
-  }, [app.id, showLoxoneWizard]);
 
   // Sync when app data reloads
   useEffect(() => {
@@ -344,13 +301,13 @@ function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) 
     handleSave({ enabled: value });
   }
 
-  async function runAction(action: PluginAction, values: Record<string, string>) {
+  async function runAction(action: PluginAction) {
     setRunningAction(action.id);
     setActionResult(null);
     try {
-      const result = await invokeAction(app.id, action.id, values);
+      const result = await invokeAction(app.id, action.id, {});
       setActionResult(result);
-      if (result.outcome !== 'error') setOpenAction(null);
+      if (result.outcome !== 'error') onSaved();
     } catch (e) {
       setActionResult({ outcome: 'error', message: e instanceof Error ? e.message : `${action.label} failed` });
     } finally {
@@ -358,15 +315,25 @@ function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) 
     }
   }
 
-  // An action without inputs runs on click; one with inputs asks for them first.
+  // An action without inputs runs on click; one with inputs opens the dialog.
   function handleActionClick(action: PluginAction) {
     if (action.inputs.length === 0) {
-      void runAction(action, {});
+      void runAction(action);
       return;
     }
     setActionResult(null);
-    setActionValues(initialValues(action.inputs));
-    setOpenAction(prev => (prev?.id === action.id ? null : action));
+    setDialogAction(action);
+  }
+
+  // Offered for exactly the integrations whose manifest declares the OAuth redirect flow.
+  async function handleAuthorize() {
+    setSaveError(null);
+    try {
+      const { authorizeUrl } = await oauthAuthorize(app.id);
+      window.open(authorizeUrl, '_blank', 'noopener');
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : 'Authorize failed');
+    }
   }
 
   const sColor = statusColor(app.status);
@@ -393,106 +360,16 @@ function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) 
         <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8 }}>{description}</div>
       )}
 
-      {/* Account wizards (Dyson, Roborock, Dreo, Loxone) and the Spotify Authorize button further
-          down are the only integration-specific branches left on this page. They are multi-step
-          flows a manifest cannot describe yet; they move out with the `host-vendor-extraction`
-          change. */}
-
-      {/* Dyson account status */}
-      {app.id === 'dyson' && dysonAccount?.connected && (
+      {/* Status detail: a short line the integration attaches to its status */}
+      {app.detail && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
-          <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent-green)', flexShrink: 0, display: 'inline-block' }} />
-          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-body)' }}>
-            Connected as {dysonAccount.email} · {dysonAccount.deviceCount} device{dysonAccount.deviceCount !== 1 ? 's' : ''} ·{' '}
-            <button type="button" style={dysonLinkStyle} onClick={() => setShowDysonWizard(true)}>
-              Reconnect
-            </button>
-          </span>
-        </div>
-      )}
-      {app.id === 'dyson' && dysonAccount && !dysonAccount.connected && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
-          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-body)' }}>
-            Account not connected.{' '}
-            <button type="button" style={dysonLinkStyle} onClick={() => setShowDysonWizard(true)}>
-              Connect now
-            </button>
-          </span>
+          <span style={{ width: 6, height: 6, borderRadius: '50%', background: sColor, flexShrink: 0, display: 'inline-block' }} />
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-body)' }}>{app.detail}</span>
         </div>
       )}
 
-      {/* Roborock account status */}
-      {app.id === 'roborock' && roborockAccount?.connected && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
-          <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent-green)', flexShrink: 0, display: 'inline-block' }} />
-          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-body)' }}>
-            Connected as {roborockAccount.email} · {roborockAccount.deviceCount} device{roborockAccount.deviceCount !== 1 ? 's' : ''} ·{' '}
-            <button type="button" style={dysonLinkStyle} onClick={() => setShowRoborockWizard(true)}>
-              Reconnect
-            </button>
-          </span>
-        </div>
-      )}
-      {app.id === 'roborock' && roborockAccount && !roborockAccount.connected && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
-          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-body)' }}>
-            Account not connected.{' '}
-            <button type="button" style={dysonLinkStyle} onClick={() => setShowRoborockWizard(true)}>
-              Connect now
-            </button>
-          </span>
-        </div>
-      )}
-
-      {/* Dreo account status */}
-      {app.id === 'dreo' && dreoAccount?.connected && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
-          <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent-green)', flexShrink: 0, display: 'inline-block' }} />
-          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-body)' }}>
-            Connected as {dreoAccount.email} · {dreoAccount.deviceCount} device{dreoAccount.deviceCount !== 1 ? 's' : ''} ·{' '}
-            <button type="button" style={dysonLinkStyle} onClick={() => setShowDreoWizard(true)}>
-              Reconnect
-            </button>
-          </span>
-        </div>
-      )}
-      {app.id === 'dreo' && dreoAccount && !dreoAccount.connected && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
-          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-body)' }}>
-            Account not connected.{' '}
-            <button type="button" style={dysonLinkStyle} onClick={() => setShowDreoWizard(true)}>
-              Connect now
-            </button>
-          </span>
-        </div>
-      )}
-
-      {/* Loxone Miniserver status */}
-      {app.id === 'loxone' && loxoneAccount?.connected && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
-          <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent-green)', flexShrink: 0, display: 'inline-block' }} />
-          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-body)' }}>
-            {loxoneAccount.miniservers.length} Miniserver{loxoneAccount.miniservers.length !== 1 ? 's' : ''} added
-            {loxoneAccount.miniservers.length > 0 && ` (${loxoneAccount.miniservers.map(m => m.host).join(', ')})`} ·{' '}
-            <button type="button" style={dysonLinkStyle} onClick={() => setShowLoxoneWizard(true)}>
-              Manage
-            </button>
-          </span>
-        </div>
-      )}
-      {app.id === 'loxone' && loxoneAccount && !loxoneAccount.connected && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
-          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-body)' }}>
-            No Miniserver added yet.{' '}
-            <button type="button" style={dysonLinkStyle} onClick={() => setShowLoxoneWizard(true)}>
-              Add one now
-            </button>
-          </span>
-        </div>
-      )}
-
-      {/* Loxone room mapping — renders itself only once at least one Loxone room has been discovered */}
-      {app.id === 'loxone' && <LoxoneRoomMappingSection />}
+      {/* Room mapping — renders itself only for an application that has external rooms */}
+      <RoomMappingSection pluginId={app.id} appName={app.manifest?.displayName || app.name} />
 
       {/* Error banner */}
       {app.errorMessage && (
@@ -581,57 +458,10 @@ function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) 
             Saved
           </span>
         )}
-        {/* Right-hand group: integration-specific launchers, then the manifest's general actions */}
+        {/* Right-hand group: the authorize control, then the manifest's general actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginLeft: 'auto' }}>
-          {app.id === 'dyson' && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setShowDysonWizard(true)}
-            >
-              Connect account
-            </button>
-          )}
-          {app.id === 'roborock' && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setShowRoborockWizard(true)}
-            >
-              Connect account
-            </button>
-          )}
-          {app.id === 'dreo' && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setShowDreoWizard(true)}
-            >
-              Connect account
-            </button>
-          )}
-          {app.id === 'loxone' && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setShowLoxoneWizard(true)}
-            >
-              Add Miniserver
-            </button>
-          )}
-          {app.id === 'spotify' && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={async () => {
-                try {
-                  const { authorizeUrl } = await oauthAuthorize('spotify');
-                  window.open(authorizeUrl, '_blank', 'noopener');
-                } catch (e) {
-                  setSaveError(e instanceof Error ? e.message : 'Authorize failed');
-                }
-              }}
-            >
+          {app.manifest?.oauth && (
+            <button type="button" className="btn-secondary" onClick={handleAuthorize}>
               Authorize
             </button>
           )}
@@ -644,7 +474,7 @@ function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) 
               onClick={() => handleActionClick(action)}
               style={{ opacity: runningAction !== null ? 0.6 : 1 }}
               title={action.description ?? undefined}
-              aria-expanded={action.inputs.length > 0 ? openAction?.id === action.id : undefined}
+              aria-haspopup={action.inputs.length > 0 ? 'dialog' : undefined}
             >
               {runningAction === action.id ? 'Working…' : action.label}
             </button>
@@ -652,86 +482,28 @@ function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) 
         </div>
       </div>
 
-      {/* Inputs of a general action that asks for some before it runs */}
-      {openAction && (
-        <div style={{
-          marginTop: 14,
-          padding: '14px 16px',
-          border: '1px solid var(--border-default)',
-          borderRadius: 'var(--radius-sm)',
-          background: 'var(--bg-surface)',
-        }}>
-          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginBottom: openAction.description ? 4 : 12 }}>
-            {openAction.label}
-          </div>
-          {openAction.description && (
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>{openAction.description}</div>
-          )}
-          <ManifestForm
-            fields={openAction.inputs}
-            values={actionValues}
-            onChange={setActionValues}
-            disabled={runningAction !== null}
-          />
-          <div style={{ ...actionsRowStyle, marginTop: 14 }}>
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={runningAction !== null || !!firstMissingRequired(openAction.inputs, actionValues)}
-              style={{ opacity: runningAction !== null || firstMissingRequired(openAction.inputs, actionValues) ? 0.6 : 1 }}
-              onClick={() => runAction(openAction, actionValues)}
-            >
-              {runningAction === openAction.id ? 'Working…' : openAction.label}
-            </button>
-            <button type="button" className="btn-secondary" onClick={() => setOpenAction(null)}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Result of the last action, styled by outcome */}
+      {/* Result of the last action that ran on click, styled by outcome */}
       {actionResult && (
         <div role="status" style={{ fontSize: 13, color: outcomeColor(actionResult.outcome), marginTop: 12 }}>
           {actionResult.message}
+          {actionResult.details && actionResult.details.length > 0 && (
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18, color: 'var(--text-muted)' }}>
+              {actionResult.details.map((line, i) => <li key={i}>{line}</li>)}
+            </ul>
+          )}
         </div>
       )}
 
-      {/* Dyson onboarding wizard */}
-      {showDysonWizard && (
-        <DysonOnboardingWizard
-          onClose={() => setShowDysonWizard(false)}
-          onSuccess={() => {
-            setShowDysonWizard(false);
-            onSaved();
-          }}
-        />
-      )}
-
-      {/* Roborock onboarding wizard. onSuccess only refreshes the list — the wizard stays
-          mounted so its success screen renders; the user closes it via Close / Go to Setup. */}
-      {showRoborockWizard && (
-        <RoborockOnboardingWizard
-          onClose={() => setShowRoborockWizard(false)}
-          onSuccess={onSaved}
-        />
-      )}
-
-      {/* Dreo onboarding wizard. onSuccess only refreshes the list — the wizard stays
-          mounted so its success screen renders; the user closes it via Close / Go to Setup. */}
-      {showDreoWizard && (
-        <DreoOnboardingWizard
-          onClose={() => setShowDreoWizard(false)}
-          onSuccess={onSaved}
-        />
-      )}
-
-      {/* Loxone onboarding wizard. Repeatable — onSuccess refreshes the list but the
-          wizard stays mounted so the user can add multiple Miniservers before closing. */}
-      {showLoxoneWizard && (
-        <LoxoneOnboardingWizard
-          onClose={() => setShowLoxoneWizard(false)}
-          onSuccess={onSaved}
+      {/* An action with inputs runs here, through whatever follow-up steps the integration names */}
+      {dialogAction && (
+        <ActionDialog
+          appId={app.id}
+          appName={app.manifest?.displayName || app.name}
+          icon={icon}
+          action={dialogAction}
+          actions={app.manifest?.actions ?? []}
+          onClose={() => setDialogAction(null)}
+          onChanged={onSaved}
         />
       )}
     </div>

@@ -27,6 +27,12 @@ public sealed class PluginManifestTests
     [Fact]
     public void Manifest_Actions()
     {
-        Assert.Equal(Array.Empty<string>(), Manifest.Actions.Select(a => a.Id));
+        var signIn = Assert.Single(Manifest.Actions);
+        Assert.Equal("sign-in", signIn.Id);
+        Assert.Equal(PluginActionKind.General, signIn.Kind);
+        Assert.Equal(new[] { "email", "password" }, signIn.Inputs.Select(i => i.Key));
+        Assert.All(signIn.Inputs, i => Assert.True(i.Required));
+        Assert.False(signIn.Inputs[0].IsSecret);
+        Assert.True(signIn.Inputs[1].IsSecret);
     }
 }

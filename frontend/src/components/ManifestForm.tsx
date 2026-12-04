@@ -9,14 +9,18 @@ import { ToggleSwitch } from './ToggleSwitch';
 /** What the API returns in place of a stored secret; sending it back keeps the stored value. */
 export const REDACTED = '__REDACTED__';
 
-/** Start values for a set of fields: the stored value, else the field's default, else empty. */
+/**
+ * Start values for a set of fields: the stored value, else the field's default, else empty. A
+ * choice list without either starts on its first choice, which is what the control shows.
+ */
 export function initialValues(
   fields: PluginField[],
   stored?: Record<string, string> | null,
 ): Record<string, string> {
   const values: Record<string, string> = {};
   for (const f of fields) {
-    values[f.key] = stored?.[f.key] ?? f.defaultValue ?? (f.type === 'boolean' ? 'false' : '');
+    values[f.key] = stored?.[f.key] ?? f.defaultValue
+      ?? (f.type === 'boolean' ? 'false' : f.type === 'select' ? f.options?.[0]?.value ?? '' : '');
   }
   return values;
 }
@@ -88,12 +92,12 @@ const revealButtonStyle: React.CSSProperties = {
   fontFamily: 'var(--font-body)',
 };
 
-function handleFocus(e: React.FocusEvent<HTMLInputElement>) {
+function handleFocus(e: React.FocusEvent<HTMLInputElement | HTMLSelectElement>) {
   e.currentTarget.style.borderColor = 'var(--accent-primary)';
   e.currentTarget.style.boxShadow = '0 0 0 3px color-mix(in srgb, var(--accent-primary) 20%, transparent)';
 }
 
-function handleBlur(e: React.FocusEvent<HTMLInputElement>) {
+function handleBlur(e: React.FocusEvent<HTMLInputElement | HTMLSelectElement>) {
   e.currentTarget.style.borderColor = 'var(--border-default)';
   e.currentTarget.style.boxShadow = 'none';
 }
@@ -120,6 +124,30 @@ export function ManifestForm({ fields, values, onChange, layout = 'stacked', dis
           />
           {inline && <span style={{ fontSize: 14, color: 'var(--text-secondary)' }}>{field.label}</span>}
         </div>
+      );
+    }
+
+    // A choice list: shows the labels, submits the chosen value.
+    if (field.type === 'select') {
+      const options = field.options ?? [];
+      return (
+        <select
+          id={inputId}
+          value={value}
+          onChange={e => set(field.key, e.target.value)}
+          aria-label={inline ? field.label : undefined}
+          aria-required={field.required || undefined}
+          disabled={disabled}
+          style={{ ...inputStyle, opacity: disabled ? 0.6 : 1 }}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
+        >
+          {/* A value that is not among the choices (none stored yet, or a choice that went away) */}
+          {!options.some(o => o.value === value) && <option value={value}>{value || 'Choose…'}</option>}
+          {options.map(o => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+        </select>
       );
     }
 

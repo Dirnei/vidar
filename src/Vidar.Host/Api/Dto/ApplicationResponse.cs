@@ -12,25 +12,36 @@ public sealed record ApplicationResponse(
     int DeviceCount,
     Dictionary<string, string> Settings,
     string? ErrorMessage,
-    ManifestResponse Manifest);
+    ManifestResponse Manifest,
+    string? Detail = null);
 
 // API shape of a plugin manifest. Enums are spelled as the stable lowercase words the spec uses
-// (`text`/`password`/`number`/`boolean`, `general`/`add-device`) instead of C# member names, so a
+// (`text`/`password`/`number`/`boolean`/`select`, `general`/`add-device`/`step`) instead of C# member names, so a
 // rename in Vidar.Core cannot silently change the wire contract with the frontend.
 public sealed record ManifestResponse(
     string DisplayName,
     string Icon,
     string Description,
     List<ManifestFieldResponse> Settings,
-    List<ManifestActionResponse> Actions)
+    List<ManifestActionResponse> Actions,
+    List<ManifestFieldResponse> DeviceSettings,
+    // Named explicitly: the default camel-casing of "OAuth" is "oAuth", which the frontend
+    // (reading `manifest.oauth`) would never see.
+    [property: System.Text.Json.Serialization.JsonPropertyName("oauth")] ManifestOAuthResponse? OAuth)
 {
     public static ManifestResponse From(PluginManifest manifest) => new(
         manifest.DisplayName,
         manifest.Icon,
         manifest.Description,
         manifest.Settings.Select(ManifestFieldResponse.From).ToList(),
-        manifest.Actions.Select(ManifestActionResponse.From).ToList());
+        manifest.Actions.Select(ManifestActionResponse.From).ToList(),
+        (manifest.DeviceSettings ?? new List<PluginField>()).Select(ManifestFieldResponse.From).ToList(),
+        manifest.OAuth is null ? null : new ManifestOAuthResponse(manifest.OAuth.AuthorizeEndpoint, manifest.OAuth.Scopes));
 }
+
+public sealed record ManifestOAuthResponse(string AuthorizeEndpoint, string Scopes);
+
+public sealed record ManifestFieldOptionResponse(string Value, string Label);
 
 public sealed record ManifestFieldResponse(
     string Key,
@@ -40,7 +51,8 @@ public sealed record ManifestFieldResponse(
     string? DefaultValue,
     string? Help,
     bool Secret,
-    bool Required)
+    bool Required,
+    List<ManifestFieldOptionResponse>? Options)
 {
     public static ManifestFieldResponse From(PluginField field) => new(
         field.Key,
@@ -50,13 +62,15 @@ public sealed record ManifestFieldResponse(
             PluginFieldType.Password => "password",
             PluginFieldType.Number => "number",
             PluginFieldType.Boolean => "boolean",
+            PluginFieldType.Select => "select",
             _ => "text",
         },
         field.Placeholder,
         field.DefaultValue,
         field.Help,
         field.IsSecret,
-        field.Required);
+        field.Required,
+        field.Options?.Select(o => new ManifestFieldOptionResponse(o.Value, o.Label)).ToList());
 }
 
 public sealed record ManifestActionResponse(
@@ -69,12 +83,20 @@ public sealed record ManifestActionResponse(
     public static ManifestActionResponse From(PluginAction action) => new(
         action.Id,
         action.Label,
-        action.Kind == PluginActionKind.AddDevice ? "add-device" : "general",
+        action.Kind switch
+        {
+            PluginActionKind.AddDevice => "add-device",
+            PluginActionKind.Step => "step",
+            _ => "general",
+        },
         action.Description,
         action.Inputs.Select(ManifestFieldResponse.From).ToList());
 }
 
-public sealed record ActionResultResponse(string Outcome, string Message)
+public sealed record ActionNextResponse(string ActionId, Dictionary<string, string> Values);
+
+public sealed record ActionResultResponse(
+    string Outcome, string Message, List<string>? Details = null, ActionNextResponse? Next = null)
 {
     public static ActionResultResponse From(PluginActionResult result) => new(
         result.Outcome switch
@@ -83,5 +105,7 @@ public sealed record ActionResultResponse(string Outcome, string Message)
             PluginActionOutcome.Pending => "pending",
             _ => "error",
         },
-        result.Message);
+        result.Message,
+        result.Details is { Count: > 0 } ? result.Details.ToList() : null,
+        result.Next is null ? null : new ActionNextResponse(result.Next.ActionId, new Dictionary<string, string>(result.Next.Values)));
 }

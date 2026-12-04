@@ -29,6 +29,11 @@ public sealed class SamsungBridgeActor : PluginActorBase
                     new("host", "TV IP", Placeholder: "TV IP (e.g. 192.168.1.60)", Required: true),
                 },
                 "Enter the TV's IP address. Your TV will show an Allow prompt — accept it with the remote to pair. It appears here once paired (this can take up to 30 seconds)."),
+        },
+        DeviceSettings: new List<PluginField>
+        {
+            new("host", "Host / IP", Placeholder: "192.168.1.60",
+                Help: "The TV's network address. Change it when the TV got a new IP."),
         });
 
     protected override PluginManifest Manifest => ManifestDefinition;
@@ -154,7 +159,7 @@ public sealed class SamsungBridgeActor : PluginActorBase
 
     protected override void OnDeviceRegistered(Guid deviceId, string nativeId, RegisterDeviceForPolling registration)
     {
-        _registered[nativeId] = (deviceId, registration.Settings ?? new Dictionary<string, string>());
+        _registered[nativeId] = (deviceId, registration.Settings);
         SpawnOrRestart(nativeId, deviceId, ConfigFromRegistration(registration));
         PublishStatus("running", _children.Count);
     }
@@ -163,9 +168,9 @@ public sealed class SamsungBridgeActor : PluginActorBase
 
     public static SamsungConfig ConfigFromRegistration(RegisterDeviceForPolling reg)
     {
-        var s = reg.Settings ?? new Dictionary<string, string>();
+        var s = reg.Settings;
         return new SamsungConfig(
-            s.GetValueOrDefault("host", reg.Host),
+            s.GetValueOrDefault("host", ""),
             reg.NativeId,
             s.GetValueOrDefault("mac", ""),
             s.GetValueOrDefault("token", ""),

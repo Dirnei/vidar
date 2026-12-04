@@ -15,33 +15,32 @@ namespace Vidar.Host.Api;
 public sealed class OAuthController : ControllerBase
 {
     private readonly IApplicationConfigRepository _repo;
+    private readonly IPluginManifestRepository _manifests;
     private readonly IRequiredActor<WebhookRegistry> _registryProvider;
 
-    private static readonly HashSet<string> KnownIntegrations = ["homeconnect", "spotify"];
-
-    // Providers whose authorize endpoint is a fixed constant need not expose it as a config field;
-    // the integration supplies the default here. A per-integration setting still overrides this
-    // (Home Connect, for example, switches between production and simulator endpoints).
-    private static readonly Dictionary<string, string> DefaultAuthorizeEndpoints = new()
-    {
-        ["spotify"] = "https://accounts.spotify.com/authorize",
-    };
+    // Which integrations use the OAuth redirect flow is declared by their manifest
+    // (PluginManifest.OAuth), together with their default authorize endpoint and scopes. The host
+    // holds no list of them. A saved `oauthAuthorizeEndpoint` / `oauthScopes` setting overrides
+    // the declared value (to switch between a production and a simulator endpoint, for example).
 
     // Stores CSRF state per integration so the callback can verify it.
     internal static readonly ConcurrentDictionary<string, string> PendingStates = new();
 
     public OAuthController(
         IApplicationConfigRepository repo,
+        IPluginManifestRepository manifests,
         IRequiredActor<WebhookRegistry> registryProvider)
     {
         _repo = repo;
+        _manifests = manifests;
         _registryProvider = registryProvider;
     }
 
     [HttpGet("{integrationId}/authorize")]
     public async Task<IActionResult> Authorize(string integrationId)
     {
-        if (!KnownIntegrations.Contains(integrationId))
+        var oauth = (await _manifests.GetByIdAsync(integrationId))?.OAuth;
+        if (oauth is null)
             return NotFound();
 
         var config = await _repo.GetByIdAsync(integrationId);
@@ -51,13 +50,15 @@ public sealed class OAuthController : ControllerBase
         if (!config.Settings.TryGetValue("clientId", out var clientId) || string.IsNullOrEmpty(clientId))
             return BadRequest(new { error = "Missing 'clientId' in integration settings." });
 
-        // A saved setting wins; otherwise fall back to the integration's fixed default endpoint.
+        // A saved setting wins; otherwise the endpoint and scopes the integration declares.
         if (!config.Settings.TryGetValue("oauthAuthorizeEndpoint", out var authorizeEndpoint) || string.IsNullOrEmpty(authorizeEndpoint))
-            DefaultAuthorizeEndpoints.TryGetValue(integrationId, out authorizeEndpoint);
+            authorizeEndpoint = oauth.AuthorizeEndpoint;
         if (string.IsNullOrEmpty(authorizeEndpoint))
             return BadRequest(new { error = "Missing 'oauthAuthorizeEndpoint' in integration settings." });
 
         if (!config.Settings.TryGetValue("oauthScopes", out var scopes) || string.IsNullOrEmpty(scopes))
+            scopes = oauth.Scopes;
+        if (string.IsNullOrEmpty(scopes))
             return BadRequest(new { error = "Missing 'oauthScopes' in integration settings." });
 
         var state = GenerateState();
@@ -83,7 +84,7 @@ public sealed class OAuthController : ControllerBase
         [FromQuery] string? code,
         [FromQuery] string? state)
     {
-        if (!KnownIntegrations.Contains(integrationId))
+        if ((await _manifests.GetByIdAsync(integrationId))?.OAuth is null)
             return NotFound();
 
         if (string.IsNullOrEmpty(code))

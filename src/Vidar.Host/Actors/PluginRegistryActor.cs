@@ -26,6 +26,7 @@ public sealed class PluginRegistryActor : ReceiveActor
         _manifestRepo = manifestRepo;
 
         ReceiveAsync<RegisterPlugin>(HandleRegisterPlugin);
+        ReceiveAsync<UpdatePluginSettings>(HandleUpdatePluginSettings);
 
         Receive<RouteToPlugin>(msg =>
         {
@@ -35,6 +36,9 @@ public sealed class PluginRegistryActor : ReceiveActor
                 // An action is an Ask from the API: answer right away instead of letting the
                 // caller run into its timeout.
                 Sender.Tell(new PluginActionResult(PluginActionOutcome.Error, "integration is not available"));
+            else if (msg.Message is CaptureSnapshot)
+                // Same for a snapshot: no plugin, no image.
+                Sender.Tell(new SnapshotResult(null, "integration is not available"));
             else
                 _log.Warning("RouteToPlugin for '{PluginId}' dropped — not registered", msg.PluginId);
         });
@@ -77,6 +81,14 @@ public sealed class PluginRegistryActor : ReceiveActor
             }
         }
 
+        // A running plugin re-announcing its manifest: stored above, nothing else to do. Answering
+        // with PluginRegistered would make it register every device again.
+        if (msg.ManifestOnly)
+        {
+            _log.Debug("Plugin '{PluginId}' refreshed its manifest", msg.PluginId);
+            return;
+        }
+
         var config = await _appRepo.GetByIdAsync(msg.PluginId);
         var devices = await _deviceRepo.GetAllAsync();
 
@@ -92,6 +104,46 @@ public sealed class PluginRegistryActor : ReceiveActor
             msg.PluginId, registrations.Count, config?.Enabled ?? false);
     }
 
+    // A plugin stores a patch to its own settings (tokens, device lists, …). Merge it into the
+    // stored config and hand the result back the same way a user's save reaches the plugin.
+    // Keys and values are never logged: they are credentials more often than not.
+    private async Task HandleUpdatePluginSettings(UpdatePluginSettings msg)
+    {
+        var sender = Sender;
+        var config = await _appRepo.GetByIdAsync(msg.PluginId);
+        if (config is null)
+        {
+            config = new ApplicationConfig
+            {
+                Id = msg.PluginId,
+                // The display name comes from the manifest; the id is the stable fallback.
+                Name = msg.PluginId,
+                ApplicationType = ApplicationType.Provider,
+            };
+        }
+
+        var settings = new Dictionary<string, string>(config.Settings);
+        if (msg.Remove is not null)
+            foreach (var key in msg.Remove)
+                settings.Remove(key);
+        foreach (var (key, value) in msg.Set)
+            settings[key] = value;
+        config.Settings = settings;
+        if (msg.Enabled is bool enabled)
+            config.Enabled = enabled;
+
+        await _appRepo.UpsertAsync(config);
+
+        var changed = new IntegrationConfigChanged(msg.PluginId, config.Enabled, config.Settings);
+        if (_plugins.TryGetValue(msg.PluginId, out var plugin))
+            plugin.Tell(changed);
+        else if (!sender.IsNobody())
+            sender.Tell(changed);
+
+        _log.Info("Plugin '{PluginId}' stored {Count} setting(s) of its own, enabled={Enabled}",
+            msg.PluginId, msg.Set.Count, config.Enabled);
+    }
+
     private static List<RegisterDeviceForPolling> BuildRegistrations(
         string pluginId, IReadOnlyList<DeviceConfiguration> devices)
     {
@@ -100,18 +152,10 @@ public sealed class PluginRegistryActor : ReceiveActor
         {
             if (d.CommunicationType != pluginId) continue;
 
-            var host = d.Settings.GetValueOrDefault("host", "");
-            var friendlyName = d.Settings.GetValueOrDefault("friendly_name", d.NativeId);
-            int.TryParse(d.Settings.GetValueOrDefault("generation", "0"), out var generation);
-
-            // The 4th arg (Host) carries the device's reachable address for plugins that need it.
-            // Shelly uses "host"; all other plugins use the friendly name.
-            var hostArg = pluginId == "shelly" ? host : friendlyName;
-
+            // Everything a plugin needs to reach the device (address, generation, access code, …)
+            // is in the device's own settings; the host does not interpret any of it.
             registrations.Add(new RegisterDeviceForPolling(
-                d.Id, d.CommunicationType, d.NativeId,
-                hostArg,
-                generation, d.Capabilities, d.Settings));
+                d.Id, d.CommunicationType, d.NativeId, d.Capabilities, d.Settings));
         }
         return registrations;
     }

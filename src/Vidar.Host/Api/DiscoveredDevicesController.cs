@@ -59,15 +59,15 @@ public sealed class DiscoveredDevicesController : ControllerBase
                 settings[kv.Key] = kv.Value;
 
         // Auto-apply a room mapping when the caller didn't pick a room explicitly and the device
-        // carries external-room metadata (e.g. a Loxone control's room). Explicit RoomId always wins.
+        // carries external-room labels (see ExternalRoomLabels). Explicit RoomId always wins.
         var roomId = request.RoomId;
         if (roomId == Guid.Empty)
         {
-            var serial = settings.GetValueOrDefault("serial", "");
-            var externalRoomId = settings.GetValueOrDefault("loxoneRoomUuid", "");
-            if (serial.Length > 0 && externalRoomId.Length > 0)
+            var scope = settings.GetValueOrDefault(ExternalRoomLabels.Scope, "");
+            var externalRoomId = settings.GetValueOrDefault(ExternalRoomLabels.RoomId, "");
+            if (scope.Length > 0 && externalRoomId.Length > 0)
             {
-                var mapping = await _roomMappings.GetByExternalAsync(discovered.CommunicationType, serial, externalRoomId);
+                var mapping = await _roomMappings.GetByExternalAsync(discovered.CommunicationType, scope, externalRoomId);
                 if (mapping?.VidarRoomId is Guid mapped) roomId = mapped;
             }
         }
@@ -90,14 +90,8 @@ public sealed class DiscoveredDevicesController : ControllerBase
         // Route registration to the appropriate plugin via PluginRegistry
         var pluginRegistry = await _pluginRegistryProvider.GetAsync();
 
-        var host = discovered.Metadata.GetValueOrDefault("host", "");
-        var friendlyName = discovered.Metadata.GetValueOrDefault("friendly_name", device.NativeId);
-        int.TryParse(discovered.Metadata.GetValueOrDefault("generation", "0"), out var generation);
-
         var reg = new RegisterDeviceForPolling(
-            device.Id, device.CommunicationType, device.NativeId,
-            discovered.CommunicationType == "shelly" ? host : friendlyName,
-            generation, device.Capabilities, device.Settings);
+            device.Id, device.CommunicationType, device.NativeId, device.Capabilities, device.Settings);
 
         pluginRegistry.Tell(new RouteToPlugin(discovered.CommunicationType, reg));
 

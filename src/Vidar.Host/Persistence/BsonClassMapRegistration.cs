@@ -131,6 +131,18 @@ public static class BsonClassMapRegistration
                 cm.SetIgnoreExtraElements(true);
             });
 
+            BsonClassMap.RegisterClassMap<PluginFieldOption>(cm =>
+            {
+                cm.AutoMap();
+                cm.SetIgnoreExtraElements(true);
+            });
+
+            BsonClassMap.RegisterClassMap<PluginOAuth>(cm =>
+            {
+                cm.AutoMap();
+                cm.SetIgnoreExtraElements(true);
+            });
+
             BsonClassMap.RegisterClassMap<PluginAction>(cm =>
             {
                 cm.AutoMap();

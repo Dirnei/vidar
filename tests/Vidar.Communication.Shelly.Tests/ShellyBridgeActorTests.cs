@@ -114,6 +114,17 @@ public sealed class ShellyBridgeActorTests : TestKit
         Assert.True(host.Required);
     }
 
+    // The device page offers exactly the per-device settings a plugin declares; changing one
+    // re-registers the device, and this bridge takes the new address from the registration.
+    [Fact]
+    public void Manifest_DeclaresHostAsDeviceSetting()
+    {
+        var host = Assert.Single(ShellyBridgeActor.ManifestDefinition.DeviceSettings!);
+        Assert.Equal("host", host.Key);
+        Assert.Equal(PluginFieldType.Text, host.Type);
+        Assert.False(host.IsSecret);
+    }
+
     [Fact]
     public void AddDevice_Reachable_DiscoversDeviceAndRepliesOk()
     {
@@ -195,8 +206,9 @@ public sealed class ShellyBridgeActorTests : TestKit
     {
         var discovered = SubscribeToDiscovered();
         var bridge = CreateBridge(new StubShellyHandler(Gen2Switch));
-        bridge.Tell(new RegisterDeviceForPolling(Guid.NewGuid(), "shelly", "A8032ABCDEF0", "10.0.0.7", 2,
-            [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }]));
+        bridge.Tell(new RegisterDeviceForPolling(Guid.NewGuid(), "shelly", "A8032ABCDEF0",
+            [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }],
+            new Dictionary<string, string> { ["host"] = "10.0.0.7", ["generation"] = "2" }));
 
         bridge.Tell(AddDevice("10.0.0.7"), TestActor);
 
@@ -232,8 +244,9 @@ public sealed class ShellyBridgeActorTests : TestKit
 
         var deviceId = Guid.NewGuid();
         const string nativeId = "AABBCCDDEEFF";
-        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId, "10.0.0.5", 2,
-            [new CapabilityDescriptor { Key = "light", Label = "Light", Unit = UnitType.OnOff, Commandable = true }]));
+        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId,
+            [new CapabilityDescriptor { Key = "light", Label = "Light", Unit = UnitType.OnOff, Commandable = true }],
+            new Dictionary<string, string> { ["host"] = "10.0.0.5", ["generation"] = "2" }));
 
         bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "light", true));
 
@@ -254,8 +267,9 @@ public sealed class ShellyBridgeActorTests : TestKit
 
         var deviceId = Guid.NewGuid();
         var nativeId = $"LIGHT{generation}{Guid.NewGuid():N}"[..12];
-        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId, "10.0.0.7", generation,
-            [new CapabilityDescriptor { Key = "light", Label = "Light", Unit = UnitType.OnOff, Commandable = true }]));
+        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId,
+            [new CapabilityDescriptor { Key = "light", Label = "Light", Unit = UnitType.OnOff, Commandable = true }],
+            new Dictionary<string, string> { ["host"] = "10.0.0.7", ["generation"] = generation.ToString() }));
         return (handler, bridge, deviceId, nativeId);
     }
 
@@ -324,8 +338,9 @@ public sealed class ShellyBridgeActorTests : TestKit
 
         var deviceId = Guid.NewGuid();
         const string nativeId = "2CBCBBB0F278-1";
-        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId, "10.0.0.9", 2,
-            [new CapabilityDescriptor { Key = "cover", Label = "Cover", Unit = UnitType.Percent, Commandable = true, Min = 0, Max = 100 }]));
+        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId,
+            [new CapabilityDescriptor { Key = "cover", Label = "Cover", Unit = UnitType.Percent, Commandable = true, Min = 0, Max = 100 }],
+            new Dictionary<string, string> { ["host"] = "10.0.0.9", ["generation"] = "2" }));
 
         bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "cover", 50));
 
@@ -352,8 +367,9 @@ public sealed class ShellyBridgeActorTests : TestKit
         var deviceId = Guid.NewGuid();
         const string nativeId = "AABBCCDDEE01";
         const string host = "10.0.0.42";
-        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId, host, 2,
-            [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }]));
+        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId,
+            [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }],
+            new Dictionary<string, string> { ["host"] = host, ["generation"] = "2" }));
 
         bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "switch", true));
 
@@ -378,8 +394,9 @@ public sealed class ShellyBridgeActorTests : TestKit
 
         var deviceId = Guid.NewGuid();
         const string nativeId = "AABBCCDDEE02";
-        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId, "10.0.0.43", 2,
-            [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }]));
+        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId,
+            [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }],
+            new Dictionary<string, string> { ["host"] = "10.0.0.43", ["generation"] = "2" }));
 
         bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "switch", true));
         var unhealthy = shardProxy.ExpectMsg<DeviceUnhealthy>(TimeSpan.FromSeconds(5));
@@ -389,5 +406,88 @@ public sealed class ShellyBridgeActorTests : TestKit
         bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "switch", true));
         var healthy = shardProxy.ExpectMsg<DeviceHealthy>(TimeSpan.FromSeconds(5));
         Assert.Equal(deviceId, healthy.DeviceId);
+    }
+
+    // ── Address and generation come from the device's settings ──────────────
+    // The registration no longer has Host / Generation fields; the host hands over the device's
+    // stored settings, where discovery put both (see ShellyProbe metadata: "host", "generation").
+
+    private (IActorRef Bridge, RecordingHandler Handler) CreateRecordingBridge()
+    {
+        var registry = ActorRegistry.For(Sys);
+        registry.Register<PluginRegistry>(CreateTestProbe());
+        registry.Register<DeviceTwinRegion>(CreateTestProbe());
+        var handler = new RecordingHandler();
+        return (Sys.ActorOf(ShellyBridgeActor.Props(new ShellyHttpClient(new HttpClient(handler)))), handler);
+    }
+
+    private static readonly List<CapabilityDescriptor> SwitchCaps =
+        [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }];
+
+    [Fact]
+    public void Registration_Gen1FromSettings_UsesTheGen1Api()
+    {
+        var (bridge, handler) = CreateRecordingBridge();
+        var deviceId = Guid.NewGuid();
+        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", "GEN1DEVICE", SwitchCaps,
+            new Dictionary<string, string> { ["host"] = "10.0.0.21", ["generation"] = "1" }));
+
+        bridge.Tell(new DeviceCommand(deviceId, "shelly", "GEN1DEVICE", "switch", true));
+
+        AwaitAssert(
+            () => Assert.Contains(handler.Snapshot(), r => r == "http://10.0.0.21/relay/0?turn=on"),
+            TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(100));
+    }
+
+    // A device stored without a generation is Gen2+, as before (the host used to pass 0).
+    [Fact]
+    public void Registration_WithoutGeneration_UsesTheGen2Api()
+    {
+        var (bridge, handler) = CreateRecordingBridge();
+        var deviceId = Guid.NewGuid();
+        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", "NOGEN", SwitchCaps,
+            new Dictionary<string, string> { ["host"] = "10.0.0.22" }));
+
+        bridge.Tell(new DeviceCommand(deviceId, "shelly", "NOGEN", "switch", true));
+
+        AwaitAssert(
+            () => Assert.Contains(handler.Snapshot(), r => r.StartsWith("http://10.0.0.22/rpc/Switch.Set")),
+            TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(100));
+    }
+
+    // Changing the declared "host" device setting makes the host send the registration again;
+    // the bridge must talk to the new address from then on.
+    [Fact]
+    public void ReRegistration_WithNewHost_SwitchesToTheNewAddress()
+    {
+        var (bridge, handler) = CreateRecordingBridge();
+        var deviceId = Guid.NewGuid();
+        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", "MOVED", SwitchCaps,
+            new Dictionary<string, string> { ["host"] = "10.0.0.30", ["generation"] = "2" }));
+        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", "MOVED", SwitchCaps,
+            new Dictionary<string, string> { ["host"] = "10.0.0.31", ["generation"] = "2" }));
+
+        bridge.Tell(new DeviceCommand(deviceId, "shelly", "MOVED", "switch", true));
+
+        AwaitAssert(
+            () => Assert.Contains(handler.Snapshot(), r => r.StartsWith("http://10.0.0.31/rpc/Switch.Set")),
+            TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(100));
+        Assert.DoesNotContain(handler.Snapshot(), r => r.Contains("10.0.0.30"));
+    }
+
+    // What discovery puts into the metadata is what ends up in the stored settings on accept, so
+    // these two keys must be there for the registration above to work.
+    [Fact]
+    public void AddDevice_DiscoveredMetadata_CarriesHostAndGeneration()
+    {
+        var discovered = SubscribeToDiscovered();
+        var bridge = CreateBridge(new StubShellyHandler(Gen2Switch));
+
+        bridge.Tell(AddDevice("10.0.0.7"), TestActor);
+        ExpectMsg<PluginActionResult>(TimeSpan.FromSeconds(5));
+
+        var device = discovered.ExpectMsg<DeviceDiscovered>(TimeSpan.FromSeconds(5));
+        Assert.Equal("10.0.0.7", device.Metadata["host"]);
+        Assert.Equal("2", device.Metadata["generation"]);
     }
 }

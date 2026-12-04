@@ -23,6 +23,7 @@ public sealed class DevicesController : ControllerBase
     private readonly IRequiredActor<DeviceTwinRegion> _twinRegion;
     private readonly IRequiredActor<PluginRegistry> _pluginRegistryProvider;
     private readonly IRequiredActor<ApplicationStatusActor> _statusActorProvider;
+    private readonly IPluginManifestRepository _manifests;
     private readonly ILogger<DevicesController> _logger;
     private readonly CommandValidationOptions _validation;
 
@@ -35,10 +36,12 @@ public sealed class DevicesController : ControllerBase
         IRequiredActor<DeviceTwinRegion> twinRegion,
         IRequiredActor<PluginRegistry> pluginRegistryProvider,
         IRequiredActor<ApplicationStatusActor> statusActorProvider,
+        IPluginManifestRepository manifests,
         ILogger<DevicesController> logger,
         CommandValidationOptions validation)
     {
         _validation = validation;
+        _manifests = manifests;
         _deviceRepo = deviceRepo;
         _stateRepo = stateRepo;
         _roomRepo = roomRepo;
@@ -175,29 +178,34 @@ public sealed class DevicesController : ControllerBase
         var device = await _deviceRepo.GetByIdAsync(id);
         if (device == null) return NotFound();
 
-        var oldHost = device.Settings.GetValueOrDefault("host");
+        // Only the per-device settings the owning plugin declares in its manifest can be changed.
+        // Everything else in device.Settings is the plugin's own bookkeeping from discovery.
+        var manifest = await _manifests.GetByIdAsync(device.CommunicationType);
+        var declared = (manifest?.DeviceSettings ?? new List<PluginField>()).Select(f => f.Key).ToHashSet();
+        var undeclared = request.Settings.Keys.Where(k => !declared.Contains(k)).ToList();
+        if (undeclared.Count > 0)
+            return BadRequest(new { error = $"'{undeclared[0]}' is not a setting of this device", field = undeclared[0] });
 
+        var changed = false;
         foreach (var kvp in request.Settings)
-            device.Settings[kvp.Key] = kvp.Value;
+        {
+            var value = kvp.Value?.Trim() ?? "";
+            if (device.Settings.GetValueOrDefault(kvp.Key) == value) continue;
+            device.Settings[kvp.Key] = value;
+            changed = true;
+        }
+
+        if (!changed) return NoContent();
 
         await _deviceRepo.UpdateAsync(device);
 
-        var newHost = device.Settings.GetValueOrDefault("host");
-        if (newHost != null && newHost != oldHost && device.CommunicationType == "shelly")
-        {
-            int.TryParse(device.Settings.GetValueOrDefault("generation", "2"), out var generation);
-            var msg = new RegisterDeviceForPolling(
-                device.Id,
-                device.CommunicationType,
-                device.NativeId,
-                newHost,
-                generation,
-                device.Capabilities,
-                device.Settings);
-            var pluginRegistry = await _pluginRegistryProvider.GetAsync();
-            pluginRegistry.Tell(new RouteToPlugin(device.CommunicationType, msg));
-            _logger.LogInformation("Republished RegisterDeviceForPolling for device {DeviceId} with new host {Host}", id, newHost);
-        }
+        // Hand the device's updated settings to its plugin: a registration for a device it
+        // already knows replaces what it had (e.g. a new address).
+        var msg = new RegisterDeviceForPolling(
+            device.Id, device.CommunicationType, device.NativeId, device.Capabilities, device.Settings);
+        var pluginRegistry = await _pluginRegistryProvider.GetAsync();
+        pluginRegistry.Tell(new RouteToPlugin(device.CommunicationType, msg));
+        _logger.LogInformation("Re-registered device {DeviceId} with its plugin after a settings change", id);
 
         return NoContent();
     }

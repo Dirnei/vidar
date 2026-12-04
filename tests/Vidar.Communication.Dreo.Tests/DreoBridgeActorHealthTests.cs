@@ -71,7 +71,7 @@ public sealed class DreoBridgeActorHealthTests : TestKit
             "dreo",
             true,
             new Dictionary<string, string> { ["account.manifest"] = Manifest },
-            [new RegisterDeviceForPolling(deviceId, "dreo", "ABC123", "host", 0, [])]));
+            [new RegisterDeviceForPolling(deviceId, "dreo", "ABC123", [], new Dictionary<string, string>())]));
 
         var update = statusProbe.FishForMessage<ApplicationStatusUpdate>(
             m => m.Status == "error", TimeSpan.FromSeconds(10));

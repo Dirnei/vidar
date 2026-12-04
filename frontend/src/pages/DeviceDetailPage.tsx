@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import type { Device, Room, StateHistoryEntry, CommandHistoryEntry, CapabilityDescriptor, CapabilityField, UnitType } from '../types';
-import { getDevice, getRooms, sendCommand, updateDeviceSettings, deleteDevice, getDeviceStateHistory, getDeviceCommandHistory, errorMessage } from '../api/client';
+import type { Device, Room, StateHistoryEntry, CommandHistoryEntry, CapabilityDescriptor, CapabilityField, UnitType, PluginField } from '../types';
+import { getDevice, getRooms, getApplications, sendCommand, updateDeviceSettings, deleteDevice, getDeviceStateHistory, getDeviceCommandHistory, errorMessage } from '../api/client';
+import { ManifestForm, initialValues } from '../components/ManifestForm';
 import { subscribeDeviceHealth, subscribeDeviceState, subscribePluginHealth } from '../api/sse';
 import { relativeTimeAgo } from '../utils/relativeTime';
 import { useCoalescedReload } from '../utils/coalesce';
@@ -39,7 +40,10 @@ export function DeviceDetailPage() {
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState('');
   const [editRoomId, setEditRoomId] = useState('');
-  const [editHost, setEditHost] = useState('');
+  // Per-device settings the device's integration declares in its manifest (an address, say),
+  // and their values while editing. Nothing here is chosen by integration name.
+  const [deviceSettingFields, setDeviceSettingFields] = useState<PluginField[]>([]);
+  const [editSettings, setEditSettings] = useState<Record<string, string>>({});
   const [rooms, setRooms] = useState<Room[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -109,12 +113,18 @@ export function DeviceDetailPage() {
     if (!device) return;
     setEditName(device.name);
     setEditRoomId(device.roomId ?? '');
-    setEditHost(device.settings?.host ?? '');
     setSaveError(null);
     try {
       const roomList = await getRooms();
       setRooms(roomList);
     } catch { /* use empty list */ }
+    let fields: PluginField[] = [];
+    try {
+      const apps = await getApplications();
+      fields = apps.find(a => a.id === device.communicationType)?.manifest?.deviceSettings ?? [];
+    } catch { /* no device settings form */ }
+    setDeviceSettingFields(fields);
+    setEditSettings(initialValues(fields, device.settings));
     setEditing(true);
   }
 
@@ -130,7 +140,12 @@ export function DeviceDetailPage() {
     try {
       const nameChanged = editName.trim() !== device.name;
       const roomChanged = editRoomId !== (device.roomId ?? '');
-      const hostChanged = editHost.trim() !== (device.settings?.host ?? '');
+      // Only what actually changed is sent; an emptied field is left as it was.
+      const changedSettings: Record<string, string> = {};
+      for (const field of deviceSettingFields) {
+        const value = (editSettings[field.key] ?? '').trim();
+        if (value && value !== (device.settings?.[field.key] ?? '')) changedSettings[field.key] = value;
+      }
 
       if (nameChanged || roomChanged) {
         const res = await fetch(`/api/devices/${id}`, {
@@ -141,8 +156,8 @@ export function DeviceDetailPage() {
         if (!res.ok) throw new Error(`Failed to update device: ${res.status}`);
       }
 
-      if (hostChanged && editHost.trim()) {
-        await updateDeviceSettings(id, { host: editHost.trim() });
+      if (Object.keys(changedSettings).length > 0) {
+        await updateDeviceSettings(id, changedSettings);
       }
 
       setEditing(false);
@@ -287,20 +302,9 @@ export function DeviceDetailPage() {
               </select>
             </div>
 
-            {/* IP / Host (Shelly only) */}
-            {device.communicationType === 'shelly' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <label style={fieldLabelStyle}>IP Address</label>
-                <input
-                  type="text"
-                  value={editHost}
-                  onChange={e => setEditHost(e.target.value)}
-                  placeholder="e.g. 192.168.1.100"
-                  style={fieldInputStyle}
-                  onFocus={handleFocus}
-                  onBlur={handleBlur}
-                />
-              </div>
+            {/* Per-device settings declared by the device's integration (e.g. its address) */}
+            {deviceSettingFields.length > 0 && (
+              <ManifestForm fields={deviceSettingFields} values={editSettings} onChange={setEditSettings} disabled={saving} />
             )}
 
             {saveError && (

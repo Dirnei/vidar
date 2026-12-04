@@ -63,6 +63,9 @@ public sealed class PluginActorBaseTests : TestKit
             Receive<DoDataReceived>(_ => DataReceived());
             Receive<DoReportDeviceUnhealthy>(msg => ReportDeviceUnhealthy(msg.DeviceId, msg.Reason));
             Receive<DoReportDeviceHealthy>(msg => ReportDeviceHealthy(msg.DeviceId));
+            Receive<DoSaveSettings>(msg => SaveSettings(msg.Set, msg.Remove, msg.Enabled));
+            Receive<DoAnnounceManifest>(_ => AnnounceManifest());
+            Receive<DoSetStatusDetail>(msg => SetStatusDetail(msg.Detail));
         }
 
         protected override void OnDeviceRegistered(Guid deviceId, string nativeId, RegisterDeviceForPolling registration)
@@ -88,6 +91,20 @@ public sealed class PluginActorBaseTests : TestKit
         public sealed record DoDataReceived;
         public sealed record DoReportDeviceUnhealthy(Guid DeviceId, string Reason);
         public sealed record DoReportDeviceHealthy(Guid DeviceId);
+        public sealed record DoSaveSettings(Dictionary<string, string> Set, List<string>? Remove, bool? Enabled);
+        public sealed record DoAnnounceManifest;
+        public sealed record DoSetStatusDetail(string? Detail);
+    }
+
+    // A plugin that owns a camera: overrides the snapshot hook.
+    private sealed class CameraPlugin : PluginActorBase
+    {
+        protected override string PluginId => "camera-plugin";
+
+        protected override void OnCaptureSnapshot(CaptureSnapshot request) =>
+            Sender.Tell(new SnapshotResult(new byte[] { 1, 2, 3 }));
+
+        public static Props Props() => Akka.Actor.Props.Create(() => new CameraPlugin());
     }
 
     private sealed class ManifestPlugin : PluginActorBase
@@ -213,7 +230,7 @@ public sealed class PluginActorBaseTests : TestKit
         var plugin = Sys.ActorOf(TestPlugin.Props());
 
         var deviceId = Guid.NewGuid();
-        plugin.Tell(new RegisterDeviceForPolling(deviceId, "test-plugin", "native-1", "host", 0, []));
+        plugin.Tell(new RegisterDeviceForPolling(deviceId, "test-plugin", "native-1", [], new Dictionary<string, string>()));
 
         Thread.Sleep(200);
 
@@ -427,5 +444,174 @@ public sealed class PluginActorBaseTests : TestKit
         plugin.Tell(new IntegrationConfigChanged("test-plugin", true, settings));
 
         plugin.Tell(new IntegrationConfigChanged("other-plugin", false, new()));
+    }
+
+    // ── Plugin-owned settings ───────────────────────────────────────────────
+
+    [Fact]
+    public void SaveSettings_SendsUpdatePluginSettingsWithThePluginsId()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        pluginRegistry.ExpectMsg<RegisterPlugin>();
+
+        plugin.Tell(new TestPlugin.DoSaveSettings(
+            new Dictionary<string, string> { ["account.token"] = "tok" },
+            new List<string> { "stale" },
+            true));
+
+        var msg = pluginRegistry.ExpectMsg<UpdatePluginSettings>();
+        Assert.Equal("test-plugin", msg.PluginId);
+        Assert.Equal("tok", msg.Set["account.token"]);
+        Assert.Equal(new[] { "stale" }, msg.Remove);
+        Assert.True(msg.Enabled);
+        // The host answers the plugin itself: the message must come from it.
+        Assert.Equal(plugin, pluginRegistry.LastSender);
+    }
+
+    [Fact]
+    public void SaveSettings_Defaults_NoRemove_EnabledUntouched()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        pluginRegistry.ExpectMsg<RegisterPlugin>();
+
+        plugin.Tell(new TestPlugin.DoSaveSettings(new Dictionary<string, string> { ["k"] = "v" }, null, null));
+
+        var msg = pluginRegistry.ExpectMsg<UpdatePluginSettings>();
+        Assert.Null(msg.Remove);
+        Assert.Null(msg.Enabled);
+    }
+
+    // ── Runtime manifest ────────────────────────────────────────────────────
+
+    [Fact]
+    public void AnnounceManifest_SendsManifestOnlyRegistration()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+
+        var plugin = Sys.ActorOf(ManifestPlugin.Props());
+        var initial = pluginRegistry.ExpectMsg<RegisterPlugin>();
+        Assert.False(initial.ManifestOnly);
+
+        // ManifestPlugin has no DoAnnounceManifest handler; TestPlugin does.
+        var announcer = Sys.ActorOf(TestPlugin.Props());
+        pluginRegistry.ExpectMsg<RegisterPlugin>(m => m.PluginId == "test-plugin" && !m.ManifestOnly);
+        announcer.Tell(new TestPlugin.DoAnnounceManifest());
+
+        var refresh = pluginRegistry.ExpectMsg<RegisterPlugin>();
+        Assert.Equal("test-plugin", refresh.PluginId);
+        Assert.True(refresh.ManifestOnly);
+        Assert.NotNull(refresh.Manifest);
+        Assert.Equal(announcer, refresh.PluginActor);
+    }
+
+    // ── Status detail ───────────────────────────────────────────────────────
+
+    [Fact]
+    public void SetStatusDetail_IsOnTheNextPublishedStatus()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+        var statusProbe = SubscribeToApplicationStatus();
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new TestPlugin.DoSetStatusDetail("Connected as a@b.c"));
+        // Nothing announced yet: setting a detail alone must not invent a status.
+        statusProbe.ExpectNoMsg(TimeSpan.FromMilliseconds(300));
+
+        plugin.Tell(new TestPlugin.DoPublishStatus("running", 2));
+
+        var update = statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "running");
+        Assert.Equal("Connected as a@b.c", update.Detail);
+        Assert.Equal(2, update.DeviceCount);
+    }
+
+    [Fact]
+    public void SetStatusDetail_AfterAStatus_RepublishesWithTheDetail_AndClearsWithNull()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+        var statusProbe = SubscribeToApplicationStatus();
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new TestPlugin.DoPublishStatus("running", 1));
+        var first = statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "running");
+        Assert.Null(first.Detail);
+
+        plugin.Tell(new TestPlugin.DoSetStatusDetail("3 devices"));
+        var withDetail = statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Detail == "3 devices");
+        Assert.Equal("running", withDetail.Status);
+        Assert.Equal(1, withDetail.DeviceCount);
+
+        plugin.Tell(new TestPlugin.DoSetStatusDetail(null));
+        statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Detail is null);
+    }
+
+    [Fact]
+    public void StatusDetail_IsCarriedByHeartbeats()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+        var statusProbe = SubscribeToApplicationStatus();
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new TestPlugin.DoSetStatusDetail("Connected as a@b.c"));
+        plugin.Tell(new TestPlugin.DoPublishStatus("running", 2));
+        statusProbe.FishForMessage<ApplicationStatusUpdate>(m => m.Status == "running");
+
+        // The first heartbeat re-announcement follows 3 s after PublishStatus.
+        var heartbeat = statusProbe.ExpectMsg<ApplicationStatusUpdate>(TimeSpan.FromSeconds(8));
+        Assert.Equal("running", heartbeat.Status);
+        Assert.Equal("Connected as a@b.c", heartbeat.Detail);
+    }
+
+    // ── Snapshots ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public void CaptureSnapshot_Default_RepliesEmptyResult()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new CaptureSnapshot("native-1"), TestActor);
+
+        var result = ExpectMsg<SnapshotResult>();
+        Assert.Null(result.Jpeg);
+        Assert.Null(result.Reason);
+    }
+
+    [Fact]
+    public async Task CaptureSnapshot_Override_ReplyReachesAsker()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+
+        var plugin = Sys.ActorOf(CameraPlugin.Props());
+
+        var result = await plugin.Ask<SnapshotResult>(new CaptureSnapshot("cam-1"), TimeSpan.FromSeconds(3));
+
+        Assert.Equal(new byte[] { 1, 2, 3 }, result.Jpeg);
+    }
+
+    [Fact]
+    public void SnapshotResult_ReasonDefaultsToNull()
+    {
+        Assert.Null(new SnapshotResult(new byte[] { 1 }).Reason);
+        Assert.Equal("offline", new SnapshotResult(null, "offline").Reason);
     }
 }

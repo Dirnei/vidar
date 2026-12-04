@@ -335,10 +335,8 @@ export function DiscoveredPage() {
                       <span style={{
                         fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const,
                         letterSpacing: '0.05em', padding: '1px 7px', borderRadius: 3,
-                        background: d.communicationType === 'shelly'
-                          ? 'color-mix(in srgb, var(--accent-primary) 15%, transparent)'
-                          : 'color-mix(in srgb, var(--accent-teal) 15%, transparent)',
-                        color: d.communicationType === 'shelly' ? 'var(--accent-primary)' : 'var(--accent-teal)',
+                        background: 'color-mix(in srgb, var(--accent-teal) 15%, transparent)',
+                        color: 'var(--accent-teal)',
                       }}>
                         {d.communicationType}
                       </span>

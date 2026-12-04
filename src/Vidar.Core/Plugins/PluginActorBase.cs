@@ -26,6 +26,8 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
     private string _lastStatus = "starting";
     private int _lastDeviceCount;
     private string? _lastError;
+    private string? _statusDetail;
+    private bool _statusPublished;
 
     private sealed class RepublishStatus { public static readonly RepublishStatus Instance = new(); }
     private sealed class DataWatchdogCheck { public static readonly DataWatchdogCheck Instance = new(); }
@@ -102,6 +104,9 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
         // Manifest action invoked through the host's generic action endpoint. Input values are
         // deliberately not logged: they can be secrets.
         Receive<InvokePluginAction>(msg => OnAction(msg));
+
+        // Snapshot request relayed by the host for a device of this plugin.
+        Receive<CaptureSnapshot>(msg => OnCaptureSnapshot(msg));
     }
 
     protected override void PreStart()
@@ -212,6 +217,7 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
         _lastStatus = status;
         _lastDeviceCount = deviceCount;
         _lastError = error;
+        _statusPublished = true;
         DoPublishStatus();
 
         // The application-status pubsub is fire-and-forget: a fresh node's publish can arrive
@@ -241,8 +247,36 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
             : (_lastStatus, _lastError);
         _lastPublishedElapsed = elapsedText;
         Mediator.Tell(new Publish("application-status",
-            new ApplicationStatusUpdate(PluginId, status, _lastDeviceCount, error, AppType)));
+            new ApplicationStatusUpdate(PluginId, status, _lastDeviceCount, error, AppType, _statusDetail)));
     }
+
+    /// <summary>
+    /// Attaches a short detail line to this plugin's status ("Connected as a@b.c · 3 devices"),
+    /// shown on its card; null clears it. Republished right away and on every heartbeat.
+    /// </summary>
+    protected void SetStatusDetail(string? detail)
+    {
+        if (_statusDetail == detail) return;
+        _statusDetail = detail;
+        // Before the plugin announced any status there is nothing to republish; the detail then
+        // rides on the first PublishStatus.
+        if (_statusPublished) DoPublishStatus();
+    }
+
+    /// <summary>
+    /// Asks the host to store a patch to this plugin's own settings. The host merges it and
+    /// answers with <see cref="IntegrationConfigChanged"/>, so the plugin reacts in
+    /// <see cref="OnConfigChanged"/> exactly as for a change made by a user. Never log the values.
+    /// </summary>
+    protected void SaveSettings(Dictionary<string, string> set, List<string>? remove = null, bool? enabled = null) =>
+        PluginRegistry.Tell(new UpdatePluginSettings(PluginId, set, remove, enabled));
+
+    /// <summary>
+    /// Re-announces the current <see cref="Manifest"/> while running (e.g. after the choices of a
+    /// Select input changed). Does not trigger a new <see cref="PluginRegistered"/>.
+    /// </summary>
+    protected void AnnounceManifest() =>
+        PluginRegistry.Tell(new RegisterPlugin(PluginId, Self, Manifest, ManifestOnly: true));
 
     protected Guid? GetDeviceId(string nativeId) =>
         _configuredDevices.TryGetValue(nativeId, out var id) ? id : null;
@@ -266,4 +300,12 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
     /// </summary>
     protected virtual void OnAction(InvokePluginAction action) =>
         Sender.Tell(new PluginActionResult(PluginActionOutcome.Error, "unknown action"));
+
+    /// <summary>
+    /// Handles a snapshot request for one of this plugin's devices. Answer the asker with a
+    /// <see cref="SnapshotResult"/>. The default says "no image", so a plugin without cameras
+    /// yields "not available" instead of a timeout.
+    /// </summary>
+    protected virtual void OnCaptureSnapshot(CaptureSnapshot request) =>
+        Sender.Tell(new SnapshotResult(null));
 }

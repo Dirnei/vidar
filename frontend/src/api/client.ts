@@ -1,4 +1,4 @@
-import type { Room, Device, DiscoveredDevice, DeviceGroup, CommandPayload, ConfigurePayload, StateHistoryEntry, CommandHistoryEntry, Application, PluginActionResult, WebhookRoute, WebhookEventPage, ThresholdRule, ThresholdEventPage, DysonDevice, RoborockDevice, DreoDevice, LoxoneProbeResult, LoxoneAccount, LoxoneRoomMapping } from '../types';
+import type { Room, Device, DiscoveredDevice, DeviceGroup, CommandPayload, ConfigurePayload, StateHistoryEntry, CommandHistoryEntry, Application, PluginActionResult, WebhookRoute, WebhookEventPage, ThresholdRule, ThresholdEventPage, ExternalRoom } from '../types';
 
 const BASE = '/api';
 
@@ -161,8 +161,9 @@ export function saveApplication(id: string, data: { enabled: boolean; settings: 
   return request(`/applications/${id}`, { method: 'PUT', body: JSON.stringify(data) });
 }
 
-// Runs any action an integration declares in its manifest (add a device by address, rescan, …).
-// Always resolves with an outcome + message to show: a request the host rejects (unknown action,
+// Runs any action an integration declares in its manifest (add a device by address, rescan, sign
+// in, …). `values` may hold more than the action's own inputs: a follow-up step is sent the values
+// carried from the previous step. Always resolves with an outcome + message to show: a request the host rejects (unknown action,
 // missing required input) is reported as an `error` outcome carrying the host's explanation.
 export async function invokeAction(appId: string, actionId: string, values: Record<string, string>): Promise<PluginActionResult> {
   const res = await fetch(`${BASE}/applications/${encodeURIComponent(appId)}/actions/${encodeURIComponent(actionId)}`, {
@@ -227,77 +228,27 @@ export function getThresholdEvents(skip = 0, take = 20): Promise<ThresholdEventP
   return request(`/threshold-events?skip=${skip}&take=${take}`);
 }
 
-// --- Dyson ---
+// --- External room mapping ---
+// Any integration can label its devices with a room of the external system; these rooms are
+// mapped to Vidar rooms here.
 
-export function dysonBeginAuth(region: string, email: string): Promise<{ challengeId: string }> {
-  return request('/dyson/auth/begin', { method: 'POST', body: JSON.stringify({ region, email }) });
+export function getExternalRooms(pluginId: string): Promise<ExternalRoom[]> {
+  return request(`/room-mappings?pluginId=${encodeURIComponent(pluginId)}`);
 }
 
-export function dysonVerifyAuth(body: { region: string; email: string; password: string; challengeId: string; otp: string }): Promise<DysonDevice[]> {
-  return request('/dyson/auth/verify', { method: 'POST', body: JSON.stringify(body) });
-}
-
-export function dysonGetAccount(): Promise<{ connected: boolean; email?: string; deviceCount?: number }> {
-  return request('/dyson/account');
-}
-
-// --- Roborock ---
-
-export function roborockLogin(email: string, password: string): Promise<RoborockDevice[]> {
-  return request('/roborock/login', { method: 'POST', body: JSON.stringify({ email, password }) });
-}
-
-export function roborockRequestCode(email: string): Promise<{ sent: boolean }> {
-  return request('/roborock/request-code', { method: 'POST', body: JSON.stringify({ email }) });
-}
-
-export function roborockCodeLogin(email: string, code: string): Promise<RoborockDevice[]> {
-  return request('/roborock/code-login', { method: 'POST', body: JSON.stringify({ email, code }) });
-}
-
-export function roborockGetAccount(): Promise<{ connected: boolean; email?: string; deviceCount?: number }> {
-  return request('/roborock/account');
-}
-
-// --- Dreo ---
-
-export function dreoLogin(email: string, password: string): Promise<DreoDevice[]> {
-  return request('/dreo/login', { method: 'POST', body: JSON.stringify({ email, password }) });
-}
-
-export function dreoGetAccount(): Promise<{ connected: boolean; email?: string; deviceCount?: number }> {
-  return request('/dreo/account');
-}
-
-// --- Loxone ---
-
-export function loxoneAddMiniserver(host: string, user: string, password: string): Promise<LoxoneProbeResult> {
-  return request('/loxone/miniservers', { method: 'POST', body: JSON.stringify({ host, user, password }) });
-}
-
-export function loxoneGetAccount(): Promise<LoxoneAccount> {
-  return request('/loxone/account');
-}
-
-export function loxoneRemoveMiniserver(serial: string): Promise<void> {
-  return request(`/loxone/miniservers/${encodeURIComponent(serial)}`, { method: 'DELETE' });
-}
-
-export function loxoneGetRooms(): Promise<LoxoneRoomMapping[]> {
-  return request('/loxone/rooms');
-}
-
-export function loxoneSetRoomMapping(body: {
-  serial: string;
-  roomUuid: string;
-  roomName: string;
+export function setRoomMapping(body: {
+  pluginId: string;
+  scope: string;
+  externalRoomId: string;
+  externalRoomName: string;
   vidarRoomId?: string | null;
   createRoomName?: string | null;
 }): Promise<void> {
-  return request('/loxone/rooms/mapping', { method: 'PUT', body: JSON.stringify(body) });
+  return request('/room-mappings', { method: 'PUT', body: JSON.stringify(body) });
 }
 
-// --- OAuth (Spotify, etc.) ---
+// --- OAuth ---
+// Offered for every integration whose manifest declares the OAuth redirect flow.
 
 export function oauthAuthorize(integrationId: string): Promise<{ authorizeUrl: string }> {
   return request(`/oauth/${integrationId}/authorize`);

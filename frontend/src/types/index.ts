@@ -133,6 +133,8 @@ export interface Application {
   settings: Record<string, string>;
   errorMessage: string | null;
   manifest: PluginManifest;
+  /** Short line the integration attaches to its status ("Connected as a@b.c · 3 devices"). */
+  detail?: string | null;
 }
 
 // How an integration describes itself. Declared by the plugin, relayed by the host: the frontend
@@ -143,25 +145,44 @@ export interface PluginManifest {
   description: string;
   settings: PluginField[];
   actions: PluginAction[];
+  /** Per-device settings a user may change on the device page (e.g. a device's address). */
+  deviceSettings?: PluginField[];
+  /** Present when the integration signs in through the OAuth redirect flow. */
+  oauth?: PluginOAuth | null;
+}
+
+export interface PluginOAuth {
+  authorizeEndpoint: string;
+  scopes: string;
+}
+
+export interface PluginFieldOption {
+  value: string;
+  label: string;
 }
 
 export interface PluginField {
   key: string;
   label: string;
-  type: 'text' | 'password' | 'number' | 'boolean';
+  type: 'text' | 'password' | 'number' | 'boolean' | 'select';
   placeholder: string | null;
   defaultValue: string | null;
   help: string | null;
   /** True for password fields and for any field the plugin flags secret: mask it. */
   secret: boolean;
   required: boolean;
+  /** The choices of a `select` field. */
+  options?: PluginFieldOption[] | null;
 }
 
 export interface PluginAction {
   id: string;
   label: string;
-  /** `add-device` actions become forms on the Setup page; `general` ones are buttons on the card. */
-  kind: 'general' | 'add-device';
+  /**
+   * `add-device` actions become forms on the Setup page; `general` ones are buttons on the card;
+   * a `step` is only reachable as the follow-up of another action.
+   */
+  kind: 'general' | 'add-device' | 'step';
   description: string | null;
   inputs: PluginField[];
 }
@@ -169,6 +190,26 @@ export interface PluginAction {
 export interface PluginActionResult {
   outcome: 'ok' | 'pending' | 'error';
   message: string;
+  /** Lines to list under the message, e.g. one per found device. */
+  details?: string[] | null;
+  /** A follow-up action of the same integration and the values to carry into it. */
+  next?: PluginActionNext | null;
+}
+
+export interface PluginActionNext {
+  actionId: string;
+  values: Record<string, string>;
+}
+
+// A room of an external system (as reported by an integration) and the Vidar room it is mapped to.
+export interface ExternalRoom {
+  pluginId: string;
+  /** Which instance of the external system the room belongs to (e.g. a controller's serial). */
+  scope: string;
+  externalRoomId: string;
+  externalRoomName: string;
+  vidarRoomId?: string | null;
+  vidarRoomName?: string | null;
 }
 
 export interface WebhookRoute {
@@ -260,58 +301,4 @@ export interface ThresholdEventLog {
 export interface ThresholdEventPage {
   items: ThresholdEventLog[];
   totalCount: number;
-}
-
-export interface DysonDevice {
-  serial: string;
-  productType: string;
-  name: string;
-  mqttPassword: string;
-  variant: string | null;
-  ip?: string | null;
-}
-
-export interface RoborockDevice {
-  duid: string;
-  name: string;
-  model: string;
-  localKey: string;
-  ip: string;
-}
-
-export interface BambuPrinter {
-  host: string;
-  serial: string;
-  model: string;
-  name: string;
-}
-
-export interface DreoDevice {
-  serial: string;
-  model: string;
-  name: string;
-}
-
-export interface LoxoneProbeResult {
-  serial: string;
-  controlCount: number;
-  roomCount: number;
-}
-
-export interface LoxoneMiniserverSummary {
-  serial: string;
-  host: string;
-}
-
-export interface LoxoneAccount {
-  connected: boolean;
-  miniservers: LoxoneMiniserverSummary[];
-}
-
-export interface LoxoneRoomMapping {
-  serial: string;
-  roomUuid: string;
-  roomName: string;
-  vidarRoomId?: string | null;
-  vidarRoomName?: string | null;
 }

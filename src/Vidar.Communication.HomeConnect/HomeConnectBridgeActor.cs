@@ -35,7 +35,13 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
             new("oauthTokenEndpoint", "Token Endpoint", Placeholder: "https://api.home-connect.com/security/oauth/token", DefaultValue: "https://api.home-connect.com/security/oauth/token"),
             new("oauthScopes", "Scopes", Placeholder: "IdentifyAppliance Monitor Settings Control", DefaultValue: "IdentifyAppliance Monitor Settings Control"),
         },
-        new List<PluginAction>());
+        new List<PluginAction>(),
+        // Home Connect signs in through the host's OAuth redirect flow. These are the production
+        // defaults; the `oauthAuthorizeEndpoint` / `oauthScopes` settings override them (e.g. to
+        // use the simulator).
+        OAuth: new PluginOAuth(
+            "https://api.home-connect.com/security/oauth/authorize",
+            "IdentifyAppliance Monitor Settings Control"));
 
     protected override PluginManifest Manifest => ManifestDefinition;
 

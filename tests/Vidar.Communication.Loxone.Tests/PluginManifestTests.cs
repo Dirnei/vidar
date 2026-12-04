@@ -24,9 +24,36 @@ public sealed class PluginManifestTests
         Assert.Equal(Array.Empty<string>(), Manifest.Settings.Where(f => f.IsSecret).Select(f => f.Key));
     }
 
+    // Without a Miniserver there is nothing to remove: only "add" is offered.
     [Fact]
     public void Manifest_Actions()
     {
-        Assert.Equal(Array.Empty<string>(), Manifest.Actions.Select(a => a.Id));
+        var add = Assert.Single(Manifest.Actions);
+        Assert.Equal("add-miniserver", add.Id);
+        Assert.Equal(PluginActionKind.General, add.Kind);
+        Assert.Equal(new[] { "host", "user", "password" }, add.Inputs.Select(i => i.Key));
+        Assert.All(add.Inputs, i => Assert.True(i.Required));
+        Assert.True(add.Inputs[2].IsSecret);
+    }
+
+    [Fact]
+    public void Manifest_WithMiniservers_OffersRemoveWithOneChoicePerMiniserver()
+    {
+        var manifest = LoxoneBridgeActor.BuildManifest(new List<LoxoneMiniserver>
+        {
+            new("AAA", "10.0.0.5", "admin", "secret"),
+            new("BBB", "10.0.0.6", "admin", "secret"),
+        });
+
+        Assert.Equal(new[] { "add-miniserver", "remove-miniserver" }, manifest.Actions.Select(a => a.Id));
+        var serial = Assert.Single(manifest.Actions[1].Inputs);
+        Assert.Equal("serial", serial.Key);
+        Assert.Equal(PluginFieldType.Select, serial.Type);
+        Assert.True(serial.Required);
+        Assert.Equal(new[] { "AAA", "BBB" }, serial.Options!.Select(o => o.Value));
+        Assert.Equal("AAA", serial.DefaultValue);
+        // A choice names the Miniserver; it never carries its credentials.
+        Assert.All(serial.Options!, o => Assert.DoesNotContain("secret", o.Label));
+        Assert.Contains("10.0.0.5", serial.Options![0].Label);
     }
 }

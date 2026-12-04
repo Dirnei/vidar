@@ -34,8 +34,8 @@ SmartThings Cloud
 │                • PluginActorBase; Discover → DiscoveryManager → accept → child actor    │
 │                • capability mapper (ST capability → Vidar capability)                   │
 │                • command builder (Vidar command → smartthings2mqtt/<id>/set)            │
-│  Vidar.Host  ── onboarding controller + Applications entry + wizard                     │
-│  frontend    ── onboarding wizard; reuse generic device cards where possible            │
+│  Vidar.Host  ── nothing integration-specific (generic applications/actions API)        │
+│  frontend    ── nothing integration-specific (manifest-driven card + action dialog)     │
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -69,11 +69,17 @@ Follows the integration-onboarding convention:
 - `SmartThingsCommandBuilder` — Vidar command → `smartthings2mqtt/<id>/set` payload `{capability, command, arguments}`. Reuse the `long`-boxing fix pattern (see Dreo/Spotify volume bug).
 
 ### 3.3 Host
-- Onboarding controller: configure the bridge connection (topic base) + list/accept discovered ST devices; auto-apply room mapping on accept (reuse the generic RoomMapping repo from Loxone).
-- Applications entry for SmartThings (status, enable/disable).
+> Updated by `host-vendor-extraction`: an integration no longer gets a host-side onboarding
+> controller. The host holds no per-integration endpoint, client or settings handling.
+
+- No SmartThings code in the host. The worker's manifest declares its settings fields (bridge topic base, …) and any actions; the generic applications API renders and relays them.
+- Discovered ST devices are listed and accepted through the generic discovered-devices pipeline. To get room mapping on accept, the worker labels its discovery metadata with `externalRoomId` / `externalRoomName` / `externalScope`; the generic `/api/room-mappings` endpoints and the accept path do the rest.
+- The Applications entry (status, enable/disable, status detail line) comes from the manifest and the worker's status announcements.
 
 ### 3.4 Frontend
-- Onboarding wizard (Applications → Add SmartThings): shows the SmartApp registration steps (register app in ST developer workspace, set webhook URL to the VPS bridge, enter `clientId`/`clientSecret`), then lists discovered devices to accept.
+> Updated by `host-vendor-extraction`: there are no per-integration onboarding wizards any more.
+
+- No SmartThings wizard. Anything the user has to enter is a manifest settings field or the input of a manifest action; a multi-step flow is a `General` action whose result names a `Step` follow-up, run by the generic action dialog. The SmartApp registration steps (register app in ST developer workspace, set webhook URL to the VPS bridge, enter `clientId`/`clientSecret`) go into the manifest description / field help and `docs/smartthings-deployment.md`.
 - Prefer existing generic device cards; only add a custom card if a device type needs it (defer).
 
 ## 4. OAuth token lifecycle (the new durable part)

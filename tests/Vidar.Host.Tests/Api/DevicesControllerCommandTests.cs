@@ -93,6 +93,7 @@ public sealed class DevicesControllerCommandTests
         _region.Provider,
         Substitute.For<IRequiredActor<PluginRegistry>>(),
         Substitute.For<IRequiredActor<ApplicationStatusActor>>(),
+        Substitute.For<IPluginManifestRepository>(),
         _logger,
         new CommandValidationOptions(mode));
 
@@ -259,6 +260,7 @@ public sealed class DevicesControllerFilterTests
             Substitute.For<IRequiredActor<DeviceTwinRegion>>(),
             Substitute.For<IRequiredActor<PluginRegistry>>(),
             Substitute.For<IRequiredActor<ApplicationStatusActor>>(),
+            Substitute.For<IPluginManifestRepository>(),
             new CapturingLogger<DevicesController>(),
             new CommandValidationOptions(CommandValidationMode.Enforce));
 

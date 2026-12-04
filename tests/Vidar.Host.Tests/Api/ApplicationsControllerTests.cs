@@ -286,7 +286,7 @@ public sealed class ApplicationsControllerTests : TestKit
     }
 
     [Fact]
-    public async Task InvokeAction_TrimsValues_DropsUnknownKeys_AndReturnsPluginResult()
+    public async Task InvokeAction_TrimsValues_ForwardsCarriedKeys_AndReturnsPluginResult()
     {
         _manifests.Stored["zigbee2mqtt"] = Z2mManifest;
         var sut = CreateSutWithPlugin(new PluginActionResult(PluginActionOutcome.Pending, "accept on device"));
@@ -300,7 +300,9 @@ public sealed class ApplicationsControllerTests : TestKit
         Assert.Equal("add-device", invoked.ActionId);
         Assert.Equal("1.2.3.4", invoked.Values["host"]);
         Assert.Equal("abc", invoked.Values["accessCode"]);
-        Assert.False(invoked.Values.ContainsKey("rogue"));
+        // Undeclared keys are forwarded: a follow-up step receives the values carried from the
+        // previous step this way.
+        Assert.Equal("x", invoked.Values["rogue"]);
         Assert.False(invoked.Values.ContainsKey("note"));   // optional, not submitted
 
         var ok = Assert.IsType<OkObjectResult>(result);
@@ -388,6 +390,9 @@ public sealed class ApplicationsControllerTests : TestKit
     [Fact]
     public async Task Update_WithSentinel_PreservesStoredSecret()
     {
+        _manifests.Stored["zigbee2mqtt"] = new PluginManifest("Zigbee2MQTT", "Z", "",
+            new List<PluginField> { new("mqttPassword", "Password", PluginFieldType.Password), new("baseTopic", "Base topic") },
+            new List<PluginAction>());
         _repo.Saved = new ApplicationConfig
         {
             Id = "zigbee2mqtt",
@@ -415,5 +420,248 @@ public sealed class ApplicationsControllerTests : TestKit
         Assert.IsType<NoContentResult>(result);
         Assert.Equal("realsecret", _repo.Saved!.Settings["mqttPassword"]);
         Assert.Equal("new-topic", _repo.Saved.Settings["baseTopic"]);
+    }
+
+    // ── Merge on save ───────────────────────────────────────────────────────
+
+    private static readonly PluginManifest AccountManifest = new(
+        "Account Plugin", "A", "Signs in to an account",
+        new List<PluginField>(),
+        new List<PluginAction>
+        {
+            new("sign-in", "Sign in", PluginActionKind.General,
+                new List<PluginField> { new("email", "Email", Required: true) }),
+            new("verify", "Verify", PluginActionKind.Step,
+                new List<PluginField> { new("code", "Code", Required: true) }),
+        });
+
+    // The bug this fixes: toggling an account-based integration sent `{}` and wiped its token.
+    [Fact]
+    public async Task Update_ToggleWithEmptyBody_KeepsUndeclaredToken()
+    {
+        _manifests.Stored["acct"] = AccountManifest;
+        _repo.Saved = new ApplicationConfig
+        {
+            Id = "acct", Name = "acct", Enabled = true,
+            Settings = new Dictionary<string, string>
+            {
+                ["account.email"] = "a@b.c",
+                ["account.token"] = "tok",
+                ["account.manifest"] = "[]",
+            },
+        };
+
+        var result = await _sut.Update("acct", new UpdateApplicationRequest
+        {
+            Enabled = false,
+            Settings = new Dictionary<string, string>(),
+        });
+
+        Assert.IsType<NoContentResult>(result);
+        Assert.False(_repo.Saved!.Enabled);
+        Assert.Equal("tok", _repo.Saved.Settings["account.token"]);
+        Assert.Equal("a@b.c", _repo.Saved.Settings["account.email"]);
+        Assert.Equal("[]", _repo.Saved.Settings["account.manifest"]);
+
+        // The plugin is told the merged settings, not the request body.
+        var routed = ExpectMsg<RouteToPlugin>();
+        var changed = Assert.IsType<IntegrationConfigChanged>(routed.Message);
+        Assert.False(changed.Enabled);
+        Assert.Equal("tok", changed.Settings["account.token"]);
+    }
+
+    [Fact]
+    public async Task Update_NullSettings_KeepsEverything()
+    {
+        _manifests.Stored["zigbee2mqtt"] = Z2mManifest;
+        _repo.Saved = new ApplicationConfig
+        {
+            Id = "zigbee2mqtt", Name = "zigbee2mqtt", Enabled = false,
+            Settings = new Dictionary<string, string> { ["mqttHost"] = "broker", ["devices"] = "[1,2]" },
+        };
+
+        await _sut.Update("zigbee2mqtt", new UpdateApplicationRequest { Enabled = true, Settings = null });
+
+        Assert.True(_repo.Saved!.Enabled);
+        Assert.Equal("broker", _repo.Saved.Settings["mqttHost"]);
+        Assert.Equal("[1,2]", _repo.Saved.Settings["devices"]);
+    }
+
+    [Fact]
+    public async Task Update_DeclaredKeyUpdated_UndeclaredStoredKeyKept_UndeclaredRequestKeyIgnored()
+    {
+        _manifests.Stored["zigbee2mqtt"] = Z2mManifest;
+        _repo.Saved = new ApplicationConfig
+        {
+            Id = "zigbee2mqtt", Name = "zigbee2mqtt", Enabled = true,
+            Settings = new Dictionary<string, string>
+            {
+                ["mqttHost"] = "old",
+                ["devices"] = "[1,2]",            // stored by the plugin, no manifest field
+            },
+        };
+
+        await _sut.Update("zigbee2mqtt", new UpdateApplicationRequest
+        {
+            Enabled = true,
+            Settings = new Dictionary<string, string>
+            {
+                ["mqttHost"] = "new",
+                ["devices"] = "overwritten",      // not a declared field: ignored
+                ["rogue"] = "x",                  // not a declared field: ignored
+            },
+        });
+
+        Assert.Equal("new", _repo.Saved!.Settings["mqttHost"]);
+        Assert.Equal("[1,2]", _repo.Saved.Settings["devices"]);
+        Assert.False(_repo.Saved.Settings.ContainsKey("rogue"));
+    }
+
+    // ── Status detail ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task GetAll_ReturnsStatusDetail()
+    {
+        _manifests.Stored["acct"] = AccountManifest;
+        _statusActor.Tell(new ApplicationStatusUpdate("acct", "running", 3, null, ApplicationType.Provider,
+            "Connected as a@b.c \u00B7 3 devices"));
+
+        await AwaitAssertAsync(async () =>
+        {
+            var app = Assert.Single(await GetAllAsync());
+            Assert.Equal("Connected as a@b.c \u00B7 3 devices", app.Detail);
+        });
+    }
+
+    [Fact]
+    public async Task GetAll_PluginNotRunning_ReturnsNoDetail()
+    {
+        _manifests.Stored["acct"] = AccountManifest;
+
+        var app = Assert.Single(await GetAllAsync());
+
+        Assert.Null(app.Detail);
+    }
+
+    // ── Manifest extensions on the wire ─────────────────────────────────────
+
+    [Fact]
+    public async Task GetAll_MapsSelectOptions_StepKind_DeviceSettings_AndOAuth()
+    {
+        _manifests.Stored["rich"] = new PluginManifest(
+            "Rich", "R", "",
+            new List<PluginField>(),
+            new List<PluginAction>
+            {
+                new("sign-in", "Sign in", PluginActionKind.General,
+                    new List<PluginField>
+                    {
+                        new("region", "Region", PluginFieldType.Select, Options: new List<PluginFieldOption>
+                        {
+                            new("EU", "Europe"), new("US", "United States"),
+                        }),
+                    }),
+                new("verify", "Verify", PluginActionKind.Step, new List<PluginField>()),
+            },
+            DeviceSettings: new List<PluginField> { new("host", "Host / IP") },
+            OAuth: new PluginOAuth("https://example.test/authorize", "a b"));
+
+        var app = Assert.Single(await GetAllAsync());
+
+        var region = app.Manifest.Actions[0].Inputs[0];
+        Assert.Equal("select", region.Type);
+        Assert.Equal(new[] { "EU", "US" }, region.Options!.Select(o => o.Value));
+        Assert.Equal(new[] { "Europe", "United States" }, region.Options!.Select(o => o.Label));
+        Assert.Equal("step", app.Manifest.Actions[1].Kind);
+        Assert.Equal("host", Assert.Single(app.Manifest.DeviceSettings).Key);
+        Assert.Equal("https://example.test/authorize", app.Manifest.OAuth!.AuthorizeEndpoint);
+        Assert.Equal("a b", app.Manifest.OAuth.Scopes);
+    }
+
+    [Fact]
+    public async Task GetAll_ManifestWithoutExtensions_HasEmptyDeviceSettingsAndNoOAuth()
+    {
+        _manifests.Stored["zigbee2mqtt"] = Z2mManifest;
+
+        var app = Assert.Single(await GetAllAsync());
+
+        Assert.Empty(app.Manifest.DeviceSettings);
+        Assert.Null(app.Manifest.OAuth);
+        Assert.Null(app.Manifest.Settings[0].Options);
+    }
+
+    // ── Follow-up steps ─────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task InvokeAction_MapsDetailsAndNextIntoResponse()
+    {
+        _manifests.Stored["acct"] = AccountManifest;
+        var sut = CreateSutWithPlugin(new PluginActionResult(PluginActionOutcome.Ok, "Code sent",
+            new List<string> { "one", "two" },
+            new PluginActionNext("verify", new Dictionary<string, string> { ["email"] = "a@b.c", ["challengeId"] = "c1" })));
+
+        var result = await sut.InvokeAction("acct", "sign-in", Values(("email", "a@b.c")));
+
+        var body = Assert.IsType<ActionResultResponse>(Assert.IsType<OkObjectResult>(result).Value);
+        Assert.Equal("ok", body.Outcome);
+        Assert.Equal(new[] { "one", "two" }, body.Details);
+        Assert.Equal("verify", body.Next!.ActionId);
+        Assert.Equal("c1", body.Next.Values["challengeId"]);
+        Assert.Equal("a@b.c", body.Next.Values["email"]);
+    }
+
+    [Fact]
+    public async Task InvokeAction_StepReceivesDeclaredInputAndCarriedValues()
+    {
+        _manifests.Stored["acct"] = AccountManifest;
+        var sut = CreateSutWithPlugin(new PluginActionResult(PluginActionOutcome.Ok, "done"));
+
+        await sut.InvokeAction("acct", "verify", Values(("code", " 123456 "), ("challengeId", "c1"), ("email", "a@b.c")));
+
+        var invoked = Assert.IsType<InvokePluginAction>(ExpectMsg<RouteToPlugin>().Message);
+        Assert.Equal("verify", invoked.ActionId);
+        Assert.Equal("123456", invoked.Values["code"]);
+        Assert.Equal("c1", invoked.Values["challengeId"]);
+        Assert.Equal("a@b.c", invoked.Values["email"]);
+    }
+
+    [Fact]
+    public async Task InvokeAction_StepWithOnlyCarriedValues_StillRequiresItsDeclaredInput()
+    {
+        _manifests.Stored["acct"] = AccountManifest;
+        var sut = CreateSutWithPlugin(new PluginActionResult(PluginActionOutcome.Ok, "done"));
+
+        var result = await sut.InvokeAction("acct", "verify", Values(("challengeId", "c1")));
+
+        var bad = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Contains("Code", System.Text.Json.JsonSerializer.Serialize(bad.Value));
+        ExpectNoMsg(TimeSpan.FromMilliseconds(200));
+    }
+
+    [Fact]
+    public async Task InvokeAction_NextNamingUnknownAction_BecomesError()
+    {
+        _manifests.Stored["acct"] = AccountManifest;
+        var sut = CreateSutWithPlugin(new PluginActionResult(PluginActionOutcome.Ok, "Code sent",
+            Next: new PluginActionNext("does-not-exist", new Dictionary<string, string>())));
+
+        var result = await sut.InvokeAction("acct", "sign-in", Values(("email", "a@b.c")));
+
+        var body = Assert.IsType<ActionResultResponse>(Assert.IsType<OkObjectResult>(result).Value);
+        Assert.Equal("error", body.Outcome);
+        Assert.Null(body.Next);
+    }
+
+    [Fact]
+    public async Task InvokeAction_ResultWithoutExtras_HasNoDetailsAndNoNext()
+    {
+        _manifests.Stored["acct"] = AccountManifest;
+        var sut = CreateSutWithPlugin(new PluginActionResult(PluginActionOutcome.Ok, "done"));
+
+        var result = await sut.InvokeAction("acct", "sign-in", Values(("email", "a@b.c")));
+
+        var body = Assert.IsType<ActionResultResponse>(Assert.IsType<OkObjectResult>(result).Value);
+        Assert.Null(body.Details);
+        Assert.Null(body.Next);
     }
 }

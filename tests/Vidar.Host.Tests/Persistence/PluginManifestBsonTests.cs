@@ -45,4 +45,65 @@ public sealed class PluginManifestBsonTests
         Assert.Equal(doc.Manifest.Actions[0].Inputs, action.Inputs);
         Assert.True(action.Inputs[1].IsSecret);
     }
+
+    [Fact]
+    public void ManifestDocument_WithSelectOptions_DeviceSettings_AndOAuth_RoundTripsThroughBson()
+    {
+        BsonClassMapRegistration.Register();
+
+        var doc = new PluginManifestDocument
+        {
+            Id = "rich",
+            Manifest = new PluginManifest(
+                "Rich", "R", "",
+                new List<PluginField>(),
+                new List<PluginAction>
+                {
+                    new("verify", "Verify", PluginActionKind.Step,
+                        new List<PluginField>
+                        {
+                            new("region", "Region", PluginFieldType.Select, Options: new List<PluginFieldOption>
+                            {
+                                new("EU", "Europe"), new("US", "United States"),
+                            }),
+                        }),
+                },
+                DeviceSettings: new List<PluginField> { new("host", "Host / IP") },
+                OAuth: new PluginOAuth("https://example.test/authorize", "a b")),
+        };
+
+        var back = BsonSerializer.Deserialize<PluginManifestDocument>(doc.ToBsonDocument());
+
+        var action = Assert.Single(back.Manifest.Actions);
+        Assert.Equal(PluginActionKind.Step, action.Kind);
+        Assert.Equal(PluginFieldType.Select, action.Inputs[0].Type);
+        Assert.Equal(new[] { "EU", "US" }, action.Inputs[0].Options!.Select(o => o.Value));
+        Assert.Equal("host", Assert.Single(back.Manifest.DeviceSettings!).Key);
+        Assert.Equal(new PluginOAuth("https://example.test/authorize", "a b"), back.Manifest.OAuth);
+    }
+
+    // A manifest stored before these members existed must still load.
+    [Fact]
+    public void ManifestDocument_StoredWithoutNewMembers_StillLoads()
+    {
+        BsonClassMapRegistration.Register();
+
+        var bson = new PluginManifestDocument
+        {
+            Id = "old",
+            Manifest = new PluginManifest("Old", "O", "",
+                new List<PluginField> { new("host", "Host") }, new List<PluginAction>()),
+        }.ToBsonDocument();
+        var manifest = bson["Manifest"].AsBsonDocument;
+        manifest.Remove("DeviceSettings");
+        manifest.Remove("OAuth");
+        manifest["Settings"].AsBsonArray[0].AsBsonDocument.Remove("Options");
+
+        var back = BsonSerializer.Deserialize<PluginManifestDocument>(bson);
+
+        Assert.Equal("Old", back.Manifest.DisplayName);
+        Assert.Null(back.Manifest.DeviceSettings);
+        Assert.Null(back.Manifest.OAuth);
+        Assert.Null(back.Manifest.Settings[0].Options);
+    }
 }

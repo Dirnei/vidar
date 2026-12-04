@@ -29,4 +29,16 @@ public sealed class PluginManifestTests
     {
         Assert.Equal(new[] { "rescan" }, Manifest.Actions.Select(a => a.Id));
     }
+
+    // The host's OAuth endpoints serve exactly the plugins that declare the flow. The values are
+    // the ones the host had built in before: the fixed Spotify authorize endpoint and the scopes
+    // the `oauthScopes` settings field defaults to.
+    [Fact]
+    public void Manifest_DeclaresOAuth_WithTheDefaultEndpointAndScopes()
+    {
+        Assert.NotNull(Manifest.OAuth);
+        Assert.Equal("https://accounts.spotify.com/authorize", Manifest.OAuth!.AuthorizeEndpoint);
+        Assert.Equal("user-read-playback-state user-modify-playback-state user-read-currently-playing", Manifest.OAuth.Scopes);
+        Assert.Equal(Manifest.Settings.Single(f => f.Key == "oauthScopes").DefaultValue, Manifest.OAuth.Scopes);
+    }
 }

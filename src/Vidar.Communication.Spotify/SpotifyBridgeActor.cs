@@ -39,7 +39,12 @@ public sealed class SpotifyBridgeActor : PluginActorBase
             new("rescan", "Rescan devices", PluginActionKind.General,
                 new List<PluginField>(),
                 "Ask Spotify for currently-available devices and add new ones to Setup"),
-        });
+        },
+        // Spotify signs in through the host's OAuth redirect flow. The authorize endpoint is a
+        // fixed constant (no settings field); the `oauthScopes` setting overrides the scopes.
+        OAuth: new PluginOAuth(
+            "https://accounts.spotify.com/authorize",
+            "user-read-playback-state user-modify-playback-state user-read-currently-playing"));
 
     protected override PluginManifest Manifest => ManifestDefinition;
 

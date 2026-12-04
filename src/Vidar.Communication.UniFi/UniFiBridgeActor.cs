@@ -59,10 +59,20 @@ public sealed class UniFiBridgeActor : PluginActorBase
     private sealed class RegisterWebhooks { public static readonly RegisterWebhooks Instance = new(); }
 
     public static Props Props(string hostUrl) =>
-        Akka.Actor.Props.Create(() => new UniFiBridgeActor(hostUrl));
+        Akka.Actor.Props.Create(() => new UniFiBridgeActor(hostUrl, null));
 
-    public UniFiBridgeActor(string hostUrl)
+    // Test seam: lets a test stand in for the Protect console.
+    public static Props Props(string hostUrl, Func<string, UniFiProtectApiClient> protectClientFactory) =>
+        Akka.Actor.Props.Create(() => new UniFiBridgeActor(hostUrl, protectClientFactory));
+
+    private readonly Func<string, UniFiProtectApiClient> _protectClientFactory;
+
+    // Ceiling for one snapshot (camera lookup + image); below the host's 20 s snapshot timeout.
+    private static readonly TimeSpan SnapshotTimeout = TimeSpan.FromSeconds(15);
+
+    public UniFiBridgeActor(string hostUrl, Func<string, UniFiProtectApiClient>? protectClientFactory = null)
     {
+        _protectClientFactory = protectClientFactory ?? (host => new UniFiProtectApiClient(host));
         _webhookRegistry = ActorRegistry.For(Context.System).Get<WebhookRegistry>();
         _hostUrl = hostUrl.TrimEnd('/');
 
@@ -139,6 +149,35 @@ public sealed class UniFiBridgeActor : PluginActorBase
         _configuredDevices[nativeId] = deviceId;
     }
 
+    // A still image of a Protect camera ("protect-<mac>"), fetched from the console with this
+    // plugin's own settings. The request runs off the actor thread and its result goes straight
+    // to the asker; nothing of the actor is touched after the call starts.
+    protected override void OnCaptureSnapshot(CaptureSnapshot request)
+    {
+        const string prefix = "protect-";
+        if (!request.NativeId.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            Sender.Tell(new SnapshotResult(null, "Device does not support snapshots"));
+            return;
+        }
+        if (_protectClient is null)
+        {
+            Sender.Tell(new SnapshotResult(null, "UniFi application is not configured"));
+            return;
+        }
+
+        var replyTo = Sender;
+        CaptureAsync(_protectClient, request.NativeId[prefix.Length..]).PipeTo(replyTo,
+            success: s => new SnapshotResult(s.Jpeg, s.Reason),
+            failure: _ => new SnapshotResult(null, "Failed to reach Protect API"));
+    }
+
+    private static async Task<ProtectSnapshot> CaptureAsync(UniFiProtectApiClient client, string mac)
+    {
+        using var cts = new CancellationTokenSource(SnapshotTimeout);
+        return await client.GetSnapshotByMacAsync(mac, cts.Token);
+    }
+
     private void RegisterWebhookRoutes()
     {
         _webhookRegistry.Tell(new RegisterWebhookListener("unifi-protect", Self, IntegrationId: "unifi"));
@@ -188,7 +227,7 @@ public sealed class UniFiBridgeActor : PluginActorBase
         _client.SetApiKey(apiKey ?? "");
 
         _protectClient?.Dispose();
-        _protectClient = new UniFiProtectApiClient(host);
+        _protectClient = _protectClientFactory(host);
         _protectClient.SetApiKey(apiKey ?? "");
 
         // Reset siteId so InitialFetch re-resolves it

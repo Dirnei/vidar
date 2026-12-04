@@ -6,7 +6,7 @@ import { Layout } from './components/Layout';
 
 // Route-level code splitting: only the shell + the landing page are in the initial
 // bundle. Detail pages (which pull in the heavy device cards) and the Applications
-// page (which pulls in every onboarding wizard) load on demand.
+// page load on demand.
 const RoomsPage = lazy(() => import('./pages/RoomsPage').then((m) => ({ default: m.RoomsPage })));
 const DevicesPage = lazy(() => import('./pages/DevicesPage').then((m) => ({ default: m.DevicesPage })));
 const DeviceDetailPage = lazy(() => import('./pages/DeviceDetailPage').then((m) => ({ default: m.DeviceDetailPage })));

@@ -107,7 +107,22 @@ public sealed class ApplicationsController : ControllerBase
         };
 
         config.Enabled = request.Enabled;
-        config.Settings = SettingsSecrets.PreserveRedacted(request.Settings ?? new Dictionary<string, string>(), existing?.Settings);
+
+        // Merge, never replace: a plugin keeps settings of its own next to the fields a user edits
+        // (account tokens, device lists - see UpdatePluginSettings). A save from the UI therefore
+        // only touches the keys the manifest declares as settings fields; every other stored key
+        // stays as it is and undeclared request keys are ignored.
+        var manifest = await _manifests.GetByIdAsync(id);
+        var incoming = request.Settings ?? new Dictionary<string, string>();
+        var submitted = SettingsSecrets.PreserveRedacted(incoming, existing?.Settings);
+        var merged = new Dictionary<string, string>(existing?.Settings ?? new Dictionary<string, string>());
+        foreach (var field in manifest?.Settings ?? new List<PluginField>())
+        {
+            if (!incoming.ContainsKey(field.Key)) continue;          // not part of this save: keep
+            if (submitted.TryGetValue(field.Key, out var value)) merged[field.Key] = value;
+            else merged.Remove(field.Key);                           // redacted placeholder with nothing stored
+        }
+        config.Settings = merged;
 
         await _repo.UpsertAsync(config);
 
@@ -133,19 +148,21 @@ public sealed class ApplicationsController : ControllerBase
         if (action is null)
             return NotFound(new { error = $"Unknown action '{actionId}'" });
 
-        // Keep only the inputs the action declares, trimmed.
+        // Every submitted value is forwarded, trimmed: besides the inputs the action declares, a
+        // follow-up step receives the values carried from the previous step (PluginActionNext),
+        // which it does not declare. Empty values are left out. Required is checked on declared
+        // inputs only.
         var submitted = request?.Values ?? new Dictionary<string, string>();
         var values = new Dictionary<string, string>();
+        foreach (var (key, raw) in submitted)
+        {
+            var value = raw?.Trim() ?? "";
+            if (value.Length > 0) values[key] = value;
+        }
         foreach (var input in action.Inputs)
         {
-            var value = submitted.TryGetValue(input.Key, out var raw) ? raw?.Trim() ?? "" : "";
-            if (value.Length == 0)
-            {
-                if (input.Required)
-                    return BadRequest(new { error = $"{input.Label} is required", field = input.Key });
-                continue;
-            }
-            values[input.Key] = value;
+            if (input.Required && !values.ContainsKey(input.Key))
+                return BadRequest(new { error = $"{input.Label} is required", field = input.Key });
         }
 
         _logger.LogInformation("Invoking action {ActionId} of application {Id}", actionId, id);
@@ -162,6 +179,15 @@ public sealed class ApplicationsController : ControllerBase
             _logger.LogWarning("Action {ActionId} of application {Id} timed out", actionId, id);
             result = new PluginActionResult(PluginActionOutcome.Error,
                 "The integration did not answer in time. If you were adding a device, it may still appear in the discovered list.");
+        }
+
+        // A follow-up must be an action of the same integration; anything else cannot be continued.
+        if (result.Next is not null && manifest.Actions.All(a => a.Id != result.Next.ActionId))
+        {
+            _logger.LogWarning("Action {ActionId} of application {Id} named an unknown follow-up {NextId}",
+                actionId, id, result.Next.ActionId);
+            result = new PluginActionResult(PluginActionOutcome.Error,
+                "The integration asked for a next step it does not offer.");
         }
 
         return Ok(ActionResultResponse.From(result));
@@ -193,7 +219,9 @@ public sealed class ApplicationsController : ControllerBase
             DeviceCount: status?.DeviceCount ?? 0,
             Settings: SettingsSecrets.Redact(config?.Settings ?? new Dictionary<string, string>(), secretKeys),
             ErrorMessage: status?.ErrorMessage,
-            Manifest: ManifestResponse.From(manifest));
+            Manifest: ManifestResponse.From(manifest),
+            // The detail line belongs to a live announcement: none while the plugin is not running.
+            Detail: status is null || status.Status == ApplicationStatusActor.UnreachableStatus ? null : status.Detail);
     }
 }
 

@@ -116,7 +116,8 @@ public sealed class BambuDeviceActor : ReceiveActor, IWithTimers
             if (m.Jpeg != null) _latestJpeg = m.Jpeg;
             else if (m.Error != null)
                 _log.Warning("Bambu {Serial} snapshot failed: {Error}", _cfg.Serial, m.Error);
-            m.ReplyTo.Tell(new SnapshotResult(m.Jpeg));
+            m.ReplyTo.Tell(new SnapshotResult(m.Jpeg,
+                m.Jpeg is null ? "No snapshot available (printer offline or camera disabled)" : null));
         });
 
         Receive<AutoSnapshot>(_ =>
