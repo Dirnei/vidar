@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Device } from '../types';
-import { sendCommand } from '../api/client';
+import { sendCommand, errorMessage } from '../api/client';
 import { ToggleSwitch } from './ToggleSwitch';
 import { ProgressBar } from './ProgressBar';
 import { StatusDot } from './StatusDot';
@@ -26,26 +26,40 @@ export const DeviceRow = React.memo(function DeviceRow({ device, showRoom = fals
   useEffect(() => { setOptimistic({}); }, [device.state]);
   const state = { ...(device.state ?? {}), ...optimistic };
 
-  async function handleSwitch(value: boolean) {
-    setOptimistic((o) => ({ ...o, switch: value }));
-    await sendCommand(device.id, { capabilityKey: 'switch', value });
+  // Why the last command was rejected, shown next to the controls until the next command.
+  const [commandError, setCommandError] = useState<string | null>(null);
+
+  // Sends a command; if the platform rejects it, the optimistic value is dropped so the control
+  // returns to the device's actual state, and the reason is shown.
+  async function send(capabilityKey: string, value: unknown) {
+    setCommandError(null);
+    try {
+      await sendCommand(device.id, { capabilityKey, value });
+    } catch (e) {
+      setOptimistic({});
+      setCommandError(errorMessage(e));
+    }
     onStateChange?.();
   }
 
+  function handleSwitch(value: boolean) {
+    setOptimistic((o) => ({ ...o, switch: value }));
+    return send('switch', value);
+  }
+
+  // A light is a composite capability: the command is an object of the fields being changed.
   function handleLight(value: boolean) {
     const light = (state['light'] as Record<string, unknown> | undefined) ?? {};
     setOptimistic((o) => ({ ...o, light: { ...light, on: value } }));
-    sendCommand(device.id, { capabilityKey: 'light', value }).then(() => onStateChange?.());
+    return send('light', { on: value });
   }
 
-  async function handleDimmer(value: number) {
-    await sendCommand(device.id, { capabilityKey: 'dimmer', value });
-    onStateChange?.();
+  function handleDimmer(value: number) {
+    return send('dimmer', value);
   }
 
-  async function handleCover(value: number) {
-    await sendCommand(device.id, { capabilityKey: 'cover', value });
-    onStateChange?.();
+  function handleCover(value: number) {
+    return send('cover', value);
   }
 
   const roomName = showRoom && rooms
@@ -220,7 +234,14 @@ export const DeviceRow = React.memo(function DeviceRow({ device, showRoom = fals
           </div>
         )}
       </div>
-      <div style={{ ...controls, opacity: isOffline ? 0.5 : 1 }}>{renderControls()}</div>
+      <div style={{ ...controls, opacity: isOffline ? 0.5 : 1 }}>
+        {commandError && (
+          <span role="alert" style={{ fontSize: 12, color: 'var(--accent-red)', maxWidth: 260, textAlign: 'right' }}>
+            {commandError}
+          </span>
+        )}
+        {renderControls()}
+      </div>
     </div>
   );
 });

@@ -157,7 +157,7 @@ public sealed class DysonBridgeActor : PluginActorBase
                 ["serial"] = serial,
                 ["productType"] = cred.ProductType,
                 ["name"] = name,
-            });
+            }, DysonModelRegistry.DeviceClass);
 
             Log.Info("Discovered Dyson device {Serial} ({ProductType})", serial, cred.ProductType);
         }
@@ -261,15 +261,5 @@ public sealed class DysonBridgeActor : PluginActorBase
     }
 
     private static List<CapabilityDescriptor> BuildCapabilities(string productType) =>
-        DysonModelRegistry.Resolve(productType).Capabilities
-            .Select(c => new CapabilityDescriptor
-            {
-                Key = c.Key,
-                Label = c.Label,
-                Unit = Enum.Parse<UnitType>(c.Unit),
-                Commandable = c.Commandable,
-                Min = c.Min,
-                Max = c.Max,
-            })
-            .ToList();
+        DysonModelRegistry.BuildDescriptors(productType);
 }

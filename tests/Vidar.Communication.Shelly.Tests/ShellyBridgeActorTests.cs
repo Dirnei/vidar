@@ -243,6 +243,72 @@ public sealed class ShellyBridgeActorTests : TestKit
             TimeSpan.FromMilliseconds(100));
     }
 
+    private (RecordingHandler Handler, IActorRef Bridge, Guid DeviceId, string NativeId) LightBridge(int generation)
+    {
+        var registry = ActorRegistry.For(Sys);
+        registry.Register<PluginRegistry>(CreateTestProbe());
+        registry.Register<DeviceTwinRegion>(CreateTestProbe());
+
+        var handler = new RecordingHandler();
+        var bridge = Sys.ActorOf(ShellyBridgeActor.Props(new ShellyHttpClient(new HttpClient(handler))));
+
+        var deviceId = Guid.NewGuid();
+        var nativeId = $"LIGHT{generation}{Guid.NewGuid():N}"[..12];
+        bridge.Tell(new RegisterDeviceForPolling(deviceId, "shelly", nativeId, "10.0.0.7", generation,
+            [new CapabilityDescriptor { Key = "light", Label = "Light", Unit = UnitType.OnOff, Commandable = true }]));
+        return (handler, bridge, deviceId, nativeId);
+    }
+
+    private void AwaitRequest(RecordingHandler handler, Func<string, bool> match) =>
+        AwaitAssert(() => Assert.Contains(handler.Snapshot(), r => match(r)),
+            TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(100));
+
+    // The API sends light commands as an object of fields.
+    [Fact]
+    public void LightCommand_WithOnField_SwitchesTheLight()
+    {
+        var (handler, bridge, deviceId, nativeId) = LightBridge(2);
+
+        bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "light",
+            new Dictionary<string, object> { ["on"] = false }));
+
+        AwaitRequest(handler, r => r.Contains("/rpc/Light.Set") && r.Contains("on=false") && !r.Contains("brightness"));
+    }
+
+    [Fact]
+    public void LightCommand_WithBrightnessField_DimsAndSwitchesOn()
+    {
+        var (handler, bridge, deviceId, nativeId) = LightBridge(2);
+
+        // Numbers arrive as doubles from the API.
+        bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "light",
+            new Dictionary<string, object> { ["brightness"] = 40d }));
+
+        AwaitRequest(handler, r => r.Contains("/rpc/Light.Set") && r.Contains("on=true") && r.Contains("brightness=40"));
+    }
+
+    [Fact]
+    public void LightCommand_WithBothFields_SendsBoth()
+    {
+        var (handler, bridge, deviceId, nativeId) = LightBridge(2);
+
+        bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "light",
+            new Dictionary<string, object> { ["on"] = false, ["brightness"] = 25d }));
+
+        AwaitRequest(handler, r => r.Contains("/rpc/Light.Set") && r.Contains("on=false") && r.Contains("brightness=25"));
+    }
+
+    [Fact]
+    public void LightCommand_WithFields_OnGen1_UsesTheRestApi()
+    {
+        var (handler, bridge, deviceId, nativeId) = LightBridge(1);
+
+        bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "light",
+            new Dictionary<string, object> { ["brightness"] = 60d }));
+
+        AwaitRequest(handler, r => r.Contains("/light/0") && r.Contains("turn=on") && r.Contains("brightness=60"));
+    }
+
     // A dual-cover channel is addressed via a "MAC-<channel>" nativeId; the bridge must route the
     // command to that channel's cover component, not the hardcoded cover:0.
     [Fact]

@@ -94,7 +94,7 @@ public sealed class SamsungBridgeActor : PluginActorBase
                     ["model"] = r.Info.Model,
                     ["name"] = name,
                     ["frameTv"] = r.Info.FrameTv ? "true" : "false",
-                });
+                }, SamsungCapabilities.DeviceClass);
             Log.Info("Discovered Samsung TV {Name} ({NativeId})", name, nativeId);
         });
 
@@ -106,7 +106,8 @@ public sealed class SamsungBridgeActor : PluginActorBase
         {
             if (!_registered.TryGetValue(m.NativeId, out var reg)) return;
             Discover(reg.DeviceId, m.NativeId,
-                SamsungCapabilities.Build(SamsungAppCatalog.Default, m.FrameTv), reg.Settings);
+                SamsungCapabilities.Build(SamsungAppCatalog.Default, m.FrameTv), reg.Settings,
+                SamsungCapabilities.DeviceClass);
             Log.Info("Announced Samsung capabilities for {NativeId} (frame: {Frame})", m.NativeId, m.FrameTv);
         });
 

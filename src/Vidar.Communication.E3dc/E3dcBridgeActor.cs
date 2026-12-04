@@ -166,24 +166,14 @@ public sealed class E3dcBridgeActor : PluginActorBase
         var host = settings.GetValueOrDefault("host", "unknown");
         var deviceId = _deviceId != Guid.Empty ? _deviceId : Guid.NewGuid();
 
-        var capabilities = new List<CapabilityDescriptor>
-        {
-            new() { Key = "solarProduction", Label = "Solar Production", Unit = UnitType.Watts },
-            new() { Key = "gridPower", Label = "Grid Power", Unit = UnitType.Watts },
-            new() { Key = "consumption", Label = "Consumption", Unit = UnitType.Watts },
-            new() { Key = "batteryCharge", Label = "Battery Charge", Unit = UnitType.Percent, Min = 0, Max = 100 },
-            new() { Key = "batteryPower", Label = "Battery Power", Unit = UnitType.Watts },
-            new() { Key = "additionalPower", Label = "Additional Power", Unit = UnitType.Watts },
-            new() { Key = "autarky", Label = "Autarky", Unit = UnitType.Percent, Min = 0, Max = 100 },
-            new() { Key = "selfConsumption", Label = "Self Consumption", Unit = UnitType.Percent, Min = 0, Max = 100 },
-        };
+        var capabilities = E3dcCapabilities.Build();
 
         Discover(deviceId, $"e3dc-{host}", capabilities, new Dictionary<string, string>
         {
             ["host"] = host,
             ["model"] = "S10 Pro",
             ["manufacturer"] = "E3/DC"
-        });
+        }, E3dcCapabilities.DeviceClass);
     }
 
     private void DisposeClient()

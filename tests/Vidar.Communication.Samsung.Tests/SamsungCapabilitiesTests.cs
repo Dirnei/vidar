@@ -76,4 +76,65 @@ public class SamsungCapabilitiesTests
         var caps = SamsungCapabilities.Build(SamsungAppCatalog.Default, frameTv: false);
         Assert.DoesNotContain(caps, c => c.Key == "art_mode");
     }
+
+    [Fact]
+    public void Media_types_kinds_and_the_tv_class_are_declared()
+    {
+        var caps = SamsungCapabilities.Build(SamsungAppCatalog.Default, frameTv: true).ToDictionary(c => c.Key);
+
+        // Same key as a power meter's `power`, different meaning.
+        Assert.Equal(CapabilityTypes.MediaPower, caps["power"].Type);
+        Assert.Equal(ValueKind.Boolean, caps["power"].Kind);
+        Assert.Equal(CapabilityTypes.MediaVolume, caps["volume"].Type);
+        Assert.Equal(CapabilityTypes.MediaMute, caps["mute"].Type);
+        Assert.Equal(CapabilityTypes.MediaApp, caps["app_launch"].Type);
+        Assert.Equal(ValueKind.Numeric, caps["app_launch"].Kind);
+        Assert.Equal(SamsungCapabilities.ArtModeType, caps["art_mode"].Type);
+        Assert.All(caps.Values.Where(c => c.Unit == UnitType.Action), c =>
+        {
+            Assert.Equal(CapabilityTypes.MediaKey, c.Type);
+            Assert.Equal(ValueKind.Trigger, c.Kind);
+        });
+        Assert.All(caps.Values, c => Assert.StartsWith("media.", c.Type));
+        Assert.Equal(DeviceClasses.Tv, SamsungCapabilities.DeviceClass);
+    }
+
+    // Keys SamsungTvCard.tsx passes to cmd(...) (directly, through press(...), stepVolume and the
+    // keyboard map), listed literally. A key the card sends that is not a commandable capability
+    // is rejected by command validation and breaks the card.
+    private static readonly string[] CardCommandKeys =
+    [
+        "power", "art_mode", "app_launch", "mute", "volume", "volume_up", "volume_down",
+        "nav_up", "nav_down", "nav_left", "nav_right", "nav_enter", "nav_back",
+        "channel_up", "channel_down",
+        "key_home", "key_menu", "key_guide", "source",
+        "media_rewind", "media_play", "media_pause", "media_stop", "media_fast_forward",
+    ];
+
+    [Fact]
+    public void Every_key_the_card_sends_is_a_commandable_capability()
+    {
+        var caps = SamsungCapabilities.Build(SamsungAppCatalog.Default, frameTv: true);
+
+        foreach (var key in CardCommandKeys)
+            Assert.True(Assert.Single(caps, c => c.Key == key).Commandable, $"{key} must be commandable");
+    }
+
+    [Fact]
+    public void The_values_the_card_sends_pass_validation()
+    {
+        var caps = CapabilityUpgrade.UpgradeAll(SamsungCapabilities.Build(SamsungAppCatalog.Default, frameTv: true));
+
+        Assert.True(CommandValidator.Check(caps, "power", true).Ok);
+        Assert.True(CommandValidator.Check(caps, "art_mode", false).Ok);
+        Assert.True(CommandValidator.Check(caps, "mute", true).Ok);
+        Assert.True(CommandValidator.Check(caps, "volume", 0d).Ok);
+        Assert.True(CommandValidator.Check(caps, "volume", 100d).Ok);
+        // The app grid sends the option's value.
+        foreach (var option in caps.Single(c => c.Key == "app_launch").Options!)
+            Assert.True(CommandValidator.Check(caps, "app_launch", option.Value).Ok);
+        // Remote keys are triggers: the card sends `true`.
+        foreach (var key in CardCommandKeys.Where(k => caps.Single(c => c.Key == k).ValueKind == ValueKind.Trigger))
+            Assert.Equal(true, CommandValidator.Check(caps, key, true).Normalized);
+    }
 }

@@ -17,4 +17,6 @@ public sealed record DeviceResponse(
     // Effective health joined at read time with the owning plugin's health (worst wins).
     string Health = "online",
     string? HealthReason = null,
-    DateTime? LastUpdated = null);
+    DateTime? LastUpdated = null,
+    // What kind of thing the device is (see DeviceClasses); never null.
+    string DeviceClass = "unknown");

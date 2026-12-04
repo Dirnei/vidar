@@ -25,8 +25,18 @@ public static class LoxoneCommandBuilder
     };
 
     // Composite light: a bool toggles on/off; a number is a brightness percent (0..100).
-    private static string BuildLight(object value)
+    private static string? BuildLight(object value)
     {
+        // The API sends a light command as an object of fields. One Loxone verb per command:
+        // off wins, a brightness (which also switches on) comes before a bare on.
+        if (value is IReadOnlyDictionary<string, object> fields)
+        {
+            var on = fields.TryGetValue("on", out var o) && o is bool ob ? ob : (bool?)null;
+            if (on == false) return "off";
+            if (fields.TryGetValue("brightness", out var br) && br is double or long or int)
+                return Math.Clamp(ToInt(br), 0, 100).ToString(CultureInfo.InvariantCulture);
+            return on == true ? "on" : null;
+        }
         if (value is bool b) return b ? "on" : "off";
         if (value is string s && bool.TryParse(s, out var sb)) return sb ? "on" : "off";
         return Math.Clamp(ToInt(value), 0, 100).ToString(CultureInfo.InvariantCulture);
@@ -44,6 +54,7 @@ public static class LoxoneCommandBuilder
     {
         double d => (int)Math.Round(d),
         int i => i,
+        long l => (int)l,
         string s when double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) => (int)Math.Round(d),
         _ => 0,
     };
@@ -52,6 +63,7 @@ public static class LoxoneCommandBuilder
     {
         double d => d,
         int i => i,
+        long l => l,
         string s when double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) => d,
         _ => 0,
     };

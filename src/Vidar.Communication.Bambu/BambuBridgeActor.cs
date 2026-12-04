@@ -97,7 +97,7 @@ public sealed class BambuBridgeActor : PluginActorBase
                 ["accessCode"] = r.AccessCode,
                 ["model"] = r.Model ?? "",
                 ["name"] = name,
-            });
+            }, BambuStateMapper.DeviceClass);
             Log.Info("Discovered Bambu printer {Serial}", r.Serial);
             r.ReplyTo?.Tell(new PluginActionResult(PluginActionOutcome.Ok, $"Printer {name} found at {r.Host}"));
         });

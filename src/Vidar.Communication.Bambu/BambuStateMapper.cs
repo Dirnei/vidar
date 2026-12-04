@@ -169,7 +169,21 @@ public static class BambuStateMapper
     private static CapabilityDescriptor Cmd(string key, string label, UnitType unit) =>
         new() { Key = key, Label = label, Unit = unit, Commandable = true };
 
-    public static List<CapabilityDescriptor> BuildCapabilities(string reportJson)
+    public const string DeviceClass = DeviceClasses.Printer;
+
+    // A printer's readings and controls have no well-known semantic type: they are declared
+    // generic, with the shape each one really has (the Action-unit commands are triggers).
+    private static CapabilityDescriptor Declared(CapabilityDescriptor c) => new()
+    {
+        Key = c.Key, Label = c.Label, Unit = c.Unit, Commandable = c.Commandable, Min = c.Min, Max = c.Max,
+        Type = CapabilityTypes.Generic,
+        Kind = c.Unit == UnitType.Action ? ValueKind.Trigger : Units.KindOf(c.Unit),
+    };
+
+    public static List<CapabilityDescriptor> BuildCapabilities(string reportJson) =>
+        BuildUndeclaredCapabilities(reportJson).Select(Declared).ToList();
+
+    private static List<CapabilityDescriptor> BuildUndeclaredCapabilities(string reportJson)
     {
         var caps = new List<CapabilityDescriptor>();
         var present = Map(reportJson).Select(x => x.CapabilityKey).ToHashSet();

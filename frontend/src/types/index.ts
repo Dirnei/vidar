@@ -4,7 +4,7 @@ export interface Room {
   isHome?: boolean;
 }
 
-export type ValueKind = 'Numeric' | 'Boolean' | 'String';
+export type ValueKind = 'Numeric' | 'Boolean' | 'String' | 'Enum' | 'Composite' | 'Trigger';
 
 export type UnitType =
   | 'Watts' | 'Kilowatts'
@@ -24,6 +24,20 @@ export interface CapabilityOption {
   label: string;
 }
 
+// One field of a composite capability (e.g. a light's `on`, `brightness`, `color_temp`).
+export interface CapabilityField {
+  key: string;
+  label: string;
+  kind: ValueKind;
+  unit: UnitType;
+  commandable: boolean;
+  min?: number | null;
+  max?: number | null;
+  step?: number | null;
+  values?: string[] | null;
+  options?: CapabilityOption[] | null;
+}
+
 export interface CapabilityDescriptor {
   key: string;
   label: string;
@@ -33,6 +47,15 @@ export interface CapabilityDescriptor {
   max?: number;
   // When present, the capability is an enumerated choice rendered as a labeled dropdown.
   options?: CapabilityOption[];
+  // Semantic type (`light`, `cover.position`, `media.volume`, ...); `generic` when not well-known.
+  type?: string | null;
+  // The shape of the value; drives the generic control.
+  valueKind: ValueKind;
+  step?: number | null;
+  // Allowed text values of an enum capability.
+  values?: string[] | null;
+  // Fields of a composite capability; its state and commands are objects keyed by field key.
+  fields?: CapabilityField[] | null;
 }
 
 export interface Device {
@@ -41,6 +64,8 @@ export interface Device {
   roomId: string | null;
   communicationType: string;
   capabilities: CapabilityDescriptor[];
+  // What kind of thing the device is (`light`, `tv`, `vacuum`, ...), from the platform.
+  deviceClass: string;
   state: Record<string, unknown>;
   metadata: Record<string, string>;
   online?: boolean;
@@ -69,6 +94,7 @@ export interface DiscoveredDevice {
   nativeId: string;
   communicationType: string;
   capabilities: CapabilityDescriptor[];
+  deviceClass: string;
   metadata: Record<string, string>;
 }
 

@@ -49,7 +49,7 @@ export const GroupRow = React.memo(function GroupRow({ group, onStateChange }: P
         <ToggleSwitch
           key="light"
           checked={isOn}
-          onChange={v => handleGroupCommand('light', v)}
+          onChange={v => handleGroupCommand('light', { on: v })}
         />
       );
     }

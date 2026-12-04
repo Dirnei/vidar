@@ -38,6 +38,8 @@ builder.Services.AddSingleton<IHistoryRepository>(new MongoHistoryRepository(dat
 builder.Services.AddSingleton<IApplicationConfigRepository>(new MongoApplicationConfigRepository(database));
 builder.Services.AddSingleton<IPluginManifestRepository>(new MongoPluginManifestRepository(database));
 builder.Services.AddSingleton<IWebhookRouteCache, WebhookRouteCache>();
+// VIDAR_COMMAND_VALIDATION = enforce (default) | warn, read once at startup.
+builder.Services.AddSingleton(Vidar.Host.Api.CommandValidationOptions.FromEnvironment());
 builder.Services.AddSingleton<IWebhookPayloadRepository>(new MongoWebhookPayloadRepository(database));
 builder.Services.AddSingleton<IWebhookEventRepository>(new MongoWebhookEventRepository(database));
 builder.Services.AddSingleton<IThresholdRuleRepository>(new MongoThresholdRuleRepository(database));
@@ -146,6 +148,14 @@ var app = builder.Build();
 {
     var db = app.Services.GetRequiredService<IMongoDatabase>();
     await DataMigration.MigrateIfNeededAsync(db);
+    // Fill semantic type / shape / device class on documents stored before the capability model.
+    var upgraded = await DataMigration.UpgradeCapabilityModelAsync(
+        app.Services.GetRequiredService<IDeviceRepository>(),
+        app.Services.GetRequiredService<IDiscoveredDeviceRepository>());
+    if (upgraded > 0)
+        app.Logger.LogInformation("Upgraded capability descriptors / device class on {Count} stored devices", upgraded);
+    app.Logger.LogInformation("Command validation mode: {Mode}",
+        app.Services.GetRequiredService<Vidar.Host.Api.CommandValidationOptions>().Mode);
 }
 
 app.UseDefaultFiles();

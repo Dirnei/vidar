@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using Vidar.Core.Capabilities;
 
 namespace Vidar.Host.Persistence;
 
@@ -57,6 +58,61 @@ public static class DataMigration
         await MigrateDiscoveredDevicesAsync(db);
         await MigrateThresholdRulesAsync(db);
         await MigrateThresholdEventLogsAsync(db);
+    }
+
+    /// <summary>
+    /// One-time, idempotent upgrade of documents stored before the semantic capability model:
+    /// fills each descriptor's type / shape (and a light's default fields) and the device class.
+    /// Unlike the BSON-level passes above this goes through the repositories, because the upgrade
+    /// rules live in Core. A document that is already complete is not written again. Returns the
+    /// number of documents written.
+    /// </summary>
+    public static async Task<int> UpgradeCapabilityModelAsync(
+        IDeviceRepository deviceRepo, IDiscoveredDeviceRepository discoveredRepo)
+    {
+        var written = 0;
+
+        foreach (var device in await deviceRepo.GetAllAsync())
+        {
+            var changed = UpgradeInPlace(device.Capabilities);
+            if (string.IsNullOrWhiteSpace(device.DeviceClass))
+            {
+                device.DeviceClass = DeviceClassInference.Infer(device.Capabilities, device.Settings);
+                changed = true;
+            }
+            if (!changed) continue;
+            await deviceRepo.UpdateAsync(device);
+            written++;
+        }
+
+        foreach (var discovered in await discoveredRepo.GetAllAsync())
+        {
+            var changed = UpgradeInPlace(discovered.Capabilities);
+            if (string.IsNullOrWhiteSpace(discovered.DeviceClass))
+            {
+                discovered.DeviceClass = DeviceClassInference.Infer(discovered.Capabilities, discovered.Metadata);
+                changed = true;
+            }
+            if (!changed) continue;
+            await discoveredRepo.UpsertAsync(discovered);
+            written++;
+        }
+
+        return written;
+    }
+
+    // Upgrade returns the same instance when a descriptor is already complete, so reference
+    // equality tells whether anything changed.
+    private static bool UpgradeInPlace(List<CapabilityDescriptor> capabilities)
+    {
+        var upgraded = CapabilityUpgrade.UpgradeAll(capabilities);
+        var changed = false;
+        for (var i = 0; i < upgraded.Count; i++)
+            if (!ReferenceEquals(upgraded[i], capabilities[i])) changed = true;
+        if (!changed) return false;
+        capabilities.Clear();
+        capabilities.AddRange(upgraded);
+        return true;
     }
 
     private static async Task MigrateDeviceStatesAsync(IMongoDatabase db)

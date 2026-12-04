@@ -372,7 +372,7 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
 
                 if (!capabilities.Any(c => c.Key == "update") &&
                     deviceEl.TryGetProperty("software_build_id", out _))
-                    capabilities.Add(new CapabilityDescriptor { Key = "update", Label = "Update", Unit = UnitType.Text });
+                    capabilities.Add(ExposesMapper.UpdateCapability());
 
                 var metadata = new Dictionary<string, string>();
                 if (deviceEl.TryGetProperty("manufacturer", out var mfr) && mfr.GetString() != null)
@@ -493,6 +493,10 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
 
     private static string? BuildLightPayload(object value)
     {
+        // The API sends a light command as an object of fields (on, brightness, color_temp,
+        // color_h + color_s); the scalar branches below are no longer reachable through it.
+        if (value is IReadOnlyDictionary<string, object> fields && Zigbee2MqttLightPayload.IsFieldCommand(fields))
+            return Zigbee2MqttLightPayload.Build(fields);
         if (CoerceToBool(value) is { } on)
             return JsonSerializer.Serialize(new { state = on ? "ON" : "OFF" });
         if (CoerceToNumber(value) is { } brightness)
@@ -511,6 +515,8 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
         var action = value switch
         {
             string s => s,
+            // Composite command: {"state":"update"}.
+            IReadOnlyDictionary<string, object> d when d.TryGetValue("state", out var st) && st is string ds => ds,
             JsonElement el when el.ValueKind == JsonValueKind.String => el.GetString() ?? "update",
             _ => "update"
         };

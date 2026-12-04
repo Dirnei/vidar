@@ -1,6 +1,7 @@
 using Akka.Actor;
 using Akka.Hosting;
 using Microsoft.AspNetCore.Mvc;
+using Vidar.Core.Capabilities;
 using Vidar.Core.Messages;
 using Vidar.Core.Plugins;
 using Vidar.Core.Sharding;
@@ -23,6 +24,7 @@ public sealed class DevicesController : ControllerBase
     private readonly IRequiredActor<PluginRegistry> _pluginRegistryProvider;
     private readonly IRequiredActor<ApplicationStatusActor> _statusActorProvider;
     private readonly ILogger<DevicesController> _logger;
+    private readonly CommandValidationOptions _validation;
 
     public DevicesController(
         IDeviceRepository deviceRepo,
@@ -33,8 +35,10 @@ public sealed class DevicesController : ControllerBase
         IRequiredActor<DeviceTwinRegion> twinRegion,
         IRequiredActor<PluginRegistry> pluginRegistryProvider,
         IRequiredActor<ApplicationStatusActor> statusActorProvider,
-        ILogger<DevicesController> logger)
+        ILogger<DevicesController> logger,
+        CommandValidationOptions validation)
     {
+        _validation = validation;
         _deviceRepo = deviceRepo;
         _stateRepo = stateRepo;
         _roomRepo = roomRepo;
@@ -49,10 +53,21 @@ public sealed class DevicesController : ControllerBase
     private Task<Dictionary<string, ApplicationStatusUpdate>> GetPluginStatusesAsync() =>
         PluginStatusLookup.FetchAsync(_statusActorProvider, _logger);
 
+    // Optional filters, combined with AND: a capability's semantic type, the device class, the room.
     [HttpGet]
-    public async Task<IActionResult> GetAll()
+    public async Task<IActionResult> GetAll(
+        [FromQuery] string? capabilityType = null,
+        [FromQuery] string? deviceClass = null,
+        [FromQuery] Guid? roomId = null)
     {
         var devices = await _deviceRepo.GetAllAsync();
+        if (!string.IsNullOrWhiteSpace(capabilityType))
+            devices = devices.Where(d => d.Capabilities.Any(c => c.Type == capabilityType)).ToList();
+        if (!string.IsNullOrWhiteSpace(deviceClass))
+            devices = devices.Where(d => DeviceClassResolver.Resolve(d) == deviceClass).ToList();
+        if (roomId is { } room)
+            devices = devices.Where(d => d.RoomId == room).ToList();
+
         var states = await _stateRepo.GetAllAsync();
         var rooms = await _roomRepo.GetAllAsync();
         var groups = await _groupRepo.GetAllAsync();
@@ -78,7 +93,7 @@ public sealed class DevicesController : ControllerBase
             return new DeviceResponse(d.Id, d.Name, d.RoomId, roomName, d.CommunicationType, d.Capabilities, stateDict, state?.Online, d.Settings,
                 groupInfo.GroupId == Guid.Empty ? null : groupInfo.GroupId,
                 groupInfo.GroupName,
-                health, healthReason, state?.LastUpdated);
+                health, healthReason, state?.LastUpdated, DeviceClassResolver.Resolve(d));
         }).ToList();
 
         return Ok(response);
@@ -105,7 +120,7 @@ public sealed class DevicesController : ControllerBase
             device.Id, device.Name, device.RoomId, room?.Name,
             device.CommunicationType, device.Capabilities, stateDict, state?.Online, device.Settings,
             group?.Id, group?.Name,
-            health, healthReason, state?.LastUpdated));
+            health, healthReason, state?.LastUpdated, DeviceClassResolver.Resolve(device)));
     }
 
     [HttpPost("{id:guid}/command")]
@@ -114,27 +129,33 @@ public sealed class DevicesController : ControllerBase
         var device = await _deviceRepo.GetByIdAsync(id);
         if (device == null) return NotFound();
 
-        // Unwrap JsonElement to a primitive so it survives Akka serialization
-        var value = UnwrapJsonElement(request.Value) ?? request.Value;
-        var command = new DeviceCommand(id, device.CommunicationType, device.NativeId, request.CapabilityKey, value);
+        // Convert the JSON value to a primitive / field dictionary so it survives Akka
+        // serialization, then check it against the capability before the twin hears about it:
+        // a rejected command reaches neither the plugin nor the command history.
+        var value = CommandValue.FromJson(request.Value);
+        var check = CommandValidator.Check(device.Capabilities, request.CapabilityKey, value);
+        object? forward = check.Normalized;
+        if (!check.Ok)
+        {
+            if (_validation.Enforce)
+            {
+                _logger.LogInformation("Rejected command {Capability} for device {DeviceId}: {Code} {Reason}",
+                    request.CapabilityKey, id, check.Code, check.Message);
+                return BadRequest(new CommandRejectedResponse(check.Code!, check.Message!, request.CapabilityKey));
+            }
+
+            _logger.LogWarning(
+                "Command validation (warn mode): device {DeviceId} ({DeviceName}) capability {Capability}: {Code} {Reason} - forwarding unchanged",
+                id, device.Name, request.CapabilityKey, check.Code, check.Message);
+            forward = value;
+        }
+
+        var command = new DeviceCommand(id, device.CommunicationType, device.NativeId, request.CapabilityKey, forward!);
         _logger.LogInformation("Sending command {Capability}={Value} ({Type}) to device {DeviceId}",
-            request.CapabilityKey, value, value?.GetType().Name ?? "null", id);
+            request.CapabilityKey, forward, forward?.GetType().Name ?? "null", id);
         var region = _twinRegion.ActorRef;
         region.Tell(command);
         return Accepted();
-    }
-
-    private static object? UnwrapJsonElement(object? value)
-    {
-        if (value is not System.Text.Json.JsonElement el) return value;
-        return el.ValueKind switch
-        {
-            System.Text.Json.JsonValueKind.Number => el.TryGetInt64(out var l) ? l : el.GetDouble(),
-            System.Text.Json.JsonValueKind.True => true,
-            System.Text.Json.JsonValueKind.False => false,
-            System.Text.Json.JsonValueKind.String => el.GetString(),
-            _ => value
-        };
     }
 
     [HttpPut("{id:guid}")]

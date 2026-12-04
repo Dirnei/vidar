@@ -6,6 +6,17 @@ namespace Vidar.Communication.HomeConnect;
 
 public static class HomeConnectApplianceMapper
 {
+    public const string DeviceClass = DeviceClasses.Appliance;
+
+    // An appliance's operation state; not in the well-known catalogue.
+    public const string OperationStateType = "appliance.operation_state";
+
+    // BSH.Common.EnumType.OperationState, as HomeConnectStateMapper simplifies it (last segment).
+    public static List<string> OperationStates() => new List<string>
+    {
+        "Inactive", "Ready", "DelayedStart", "Run", "Pause", "ActionRequired", "Finished", "Error", "Aborted",
+    };
+
     public static DeviceDiscovered Map(HomeAppliance appliance)
     {
         var metadata = new Dictionary<string, string> { ["type"] = appliance.Type };
@@ -21,8 +32,12 @@ public static class HomeConnectApplianceMapper
 
         var capabilities = new List<CapabilityDescriptor>
         {
-            new() { Key = "switch", Label = "Power", Unit = UnitType.OnOff, Commandable = true },
-            new() { Key = "operationState", Label = "Operation State", Unit = UnitType.Text },
+            new() { Key = "switch", Label = "Power", Unit = UnitType.OnOff, Commandable = true, Type = CapabilityTypes.Switch },
+            new()
+            {
+                Key = "operationState", Label = "Operation State", Unit = UnitType.Text,
+                Type = OperationStateType, Kind = ValueKind.Enum, Values = OperationStates(),
+            },
             new() { Key = "remainingTime", Label = "Remaining Time", Unit = UnitType.Number },
             new() { Key = "progress", Label = "Progress", Unit = UnitType.Percent },
         };
@@ -32,6 +47,7 @@ public static class HomeConnectApplianceMapper
             CommunicationType: "homeconnect",
             NativeId: appliance.HaId,
             Capabilities: capabilities,
-            Metadata: metadata);
+            Metadata: metadata,
+            DeviceClass: DeviceClass);
     }
 }

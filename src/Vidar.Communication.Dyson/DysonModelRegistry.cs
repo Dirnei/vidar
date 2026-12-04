@@ -1,3 +1,5 @@
+using Vidar.Core.Capabilities;
+
 namespace Vidar.Communication.Dyson;
 
 public static class DysonModelRegistry
@@ -44,10 +46,11 @@ public static class DysonModelRegistry
 
     private static IEnumerable<DysonCapability> BaseCapabilities() => new[]
     {
-        new DysonCapability("power", "Power", "OnOff", true),
-        new DysonCapability("fan_speed", "Fan Speed", "Number", true, 0, 10),
-        new DysonCapability("auto", "Auto Mode", "OnOff", true),
-        new DysonCapability("night_mode", "Night Mode", "OnOff", true),
+        // `power` switches the fan itself: a fan, not a generic switch.
+        new DysonCapability("power", "Power", "OnOff", true, Type: CapabilityTypes.Fan),
+        new DysonCapability("fan_speed", "Fan Speed", "Number", true, 0, 10, Type: CapabilityTypes.FanSpeed),
+        new DysonCapability("auto", "Auto Mode", "OnOff", true, Type: CapabilityTypes.FanMode),
+        new DysonCapability("night_mode", "Night Mode", "OnOff", true, Type: CapabilityTypes.FanMode),
         new DysonCapability("oscillation", "Oscillation", "OnOff", true),
         new DysonCapability("continuous_monitoring", "Continuous Monitoring", "OnOff", true),
         new DysonCapability("sleep_timer", "Sleep Timer", "Number", false),
@@ -64,7 +67,8 @@ public static class DysonModelRegistry
     private static IEnumerable<DysonCapability> HotCoolCapabilities() => new[]
     {
         new DysonCapability("heat", "Heating", "OnOff", true),
-        new DysonCapability("target_temperature", "Target Temperature", "Celsius", true, 1, 37),
+        new DysonCapability("target_temperature", "Target Temperature", "Celsius", true, 1, 37,
+            Type: CapabilityTypes.ClimateTargetTemperature),
     };
 
     private static IEnumerable<DysonCapability> HumidifyCapabilities() => new[]
@@ -73,4 +77,22 @@ public static class DysonModelRegistry
         new DysonCapability("auto_humidify", "Auto Humidify", "OnOff", true),
         new DysonCapability("target_humidity", "Target Humidity", "Percent", true, 30, 70),
     };
+
+    // Every supported Dyson is a fan (purifier / heater / humidifier variants included).
+    public const string DeviceClass = DeviceClasses.Fan;
+
+    /// <summary>The capability descriptors announced for a product type.</summary>
+    public static List<CapabilityDescriptor> BuildDescriptors(string productType) =>
+        Resolve(productType).Capabilities
+            .Select(c => new CapabilityDescriptor
+            {
+                Key = c.Key,
+                Label = c.Label,
+                Unit = Enum.Parse<UnitType>(c.Unit),
+                Commandable = c.Commandable,
+                Min = c.Min,
+                Max = c.Max,
+                Type = c.Type,
+            })
+            .ToList();
 }

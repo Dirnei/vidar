@@ -31,6 +31,69 @@ public class DiscoveredDevicesControllerTests
         Assert.Equal("192.168.5.157", saved.Settings["ip"]);
         Assert.True(saved.Settings.ContainsKey("mqttPassword")); // metadata still copied
     }
+
+    private static CapabilityDescriptor Cap(string key, UnitType unit, bool commandable = false) =>
+        new() { Key = key, Label = key, Unit = unit, Commandable = commandable };
+
+    private static (DiscoveredDevicesController Controller, Persistence.InMemoryDeviceRepository Devices) Build(
+        params DiscoveredDevice[] discovered)
+    {
+        var devices = new Persistence.InMemoryDeviceRepository();
+        var pluginRegistryProvider = Substitute.For<IRequiredActor<PluginRegistry>>();
+        pluginRegistryProvider.GetAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(Substitute.For<IActorRef>()));
+        var controller = new DiscoveredDevicesController(
+            new Persistence.InMemoryDiscoveredDeviceRepository(discovered), devices, pluginRegistryProvider,
+            new Persistence.InMemoryRoomMappingRepository());
+        return (controller, devices);
+    }
+
+    private static DiscoveredDevice Discovered(string nativeId, string? deviceClass, params CapabilityDescriptor[] caps) => new()
+    {
+        Id = Guid.NewGuid(), CommunicationType = "test", NativeId = nativeId,
+        Capabilities = caps.ToList(), Metadata = new(), DiscoveredAt = DateTime.UtcNow, DeviceClass = deviceClass,
+    };
+
+    [Fact]
+    public async Task Configure_CarriesTheDeviceClass_ToTheConfiguredDeviceAndTheResponse()
+    {
+        var tv = Discovered("tv", DeviceClasses.Tv, Cap("power", UnitType.OnOff, true));
+        var (controller, devices) = Build(tv);
+
+        var result = await controller.Configure(tv.Id, new ConfigureDeviceRequest("TV", Guid.NewGuid()));
+
+        Assert.Equal(DeviceClasses.Tv, devices.LastCreated!.DeviceClass);
+        var response = Assert.IsType<DeviceResponse>(Assert.IsType<CreatedResult>(result).Value);
+        Assert.Equal(DeviceClasses.Tv, response.DeviceClass);
+    }
+
+    [Fact]
+    public async Task Configure_InfersTheClass_WhenTheDiscoveredDeviceHasNone()
+    {
+        var lamp = Discovered("lamp", null, Cap("light", UnitType.OnOff, true));
+        var (controller, devices) = Build(lamp);
+
+        var result = await controller.Configure(lamp.Id, new ConfigureDeviceRequest("Lamp", Guid.NewGuid()));
+
+        Assert.Equal(DeviceClasses.Light, devices.LastCreated!.DeviceClass);
+        Assert.Equal(DeviceClasses.Light,
+            Assert.IsType<DeviceResponse>(Assert.IsType<CreatedResult>(result).Value).DeviceClass);
+    }
+
+    [Fact]
+    public async Task GetAll_ReturnsADeviceClass_NeverNull()
+    {
+        var (controller, _) = Build(
+            Discovered("tv", DeviceClasses.Tv, Cap("power", UnitType.OnOff, true)),
+            Discovered("lamp", null, Cap("light", UnitType.OnOff, true)),
+            Discovered("mystery", null, Cap("whatever", UnitType.Text)));
+
+        var ok = Assert.IsType<OkObjectResult>(await controller.GetAll());
+        var list = Assert.IsAssignableFrom<List<DiscoveredDeviceResponse>>(ok.Value);
+
+        Assert.Equal(DeviceClasses.Tv, list.Single(d => d.NativeId == "tv").DeviceClass);
+        Assert.Equal(DeviceClasses.Light, list.Single(d => d.NativeId == "lamp").DeviceClass);
+        Assert.Equal(DeviceClasses.Unknown, list.Single(d => d.NativeId == "mystery").DeviceClass);
+    }
 }
 
 internal static class DiscoveredControllerTestFactory

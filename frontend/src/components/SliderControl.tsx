@@ -4,13 +4,14 @@ interface Props {
   value: number;
   min?: number;
   max?: number;
+  step?: number;
   className?: string;
   accentColor: string;
   trackColor?: string;
   onCommit: (value: number) => void;
 }
 
-export function SliderControl({ value, min = 0, max = 100, className, accentColor, trackColor = 'var(--bg-hover)', onCommit }: Props) {
+export function SliderControl({ value, min = 0, max = 100, step, className, accentColor, trackColor = 'var(--bg-hover)', onCommit }: Props) {
   const [localValue, setLocalValue] = useState(value);
   const isDragging = useRef(false);
   const pendingValue = useRef(value);
@@ -24,6 +25,7 @@ export function SliderControl({ value, min = 0, max = 100, className, accentColo
       className={className}
       min={min}
       max={max}
+      step={step}
       value={displayValue}
       style={{
         width: '100%',

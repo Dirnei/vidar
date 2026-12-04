@@ -254,7 +254,8 @@ public sealed class EcowittBridgeActor : PluginActorBase
 
             Discover(_deviceId, passkey,
                 EcowittStateMapper.BuildCapabilities(fields),
-                EcowittStateMapper.BuildMetadata(fields));
+                EcowittStateMapper.BuildMetadata(fields),
+                EcowittStateMapper.DeviceClass);
             _discovered = true;
             PublishStatus("running", 1);
             Log.Info("Reporting Ecowitt station {PassKey} as device {DeviceId}", passkey, _deviceId);

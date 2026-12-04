@@ -13,6 +13,13 @@ namespace Vidar.Communication.Ecowitt;
 /// </summary>
 public static class EcowittStateMapper
 {
+    public const string DeviceClass = DeviceClasses.WeatherStation;
+
+    // Plain sensor types where one exists (temperature, humidity, pressure), `weather.<quantity>`
+    // for everything else. The key -> type table is the platform's (CapabilityUpgrade), declared
+    // here explicitly so the descriptors on the wire carry it.
+    private static string TypeOf(string capability, UnitType unit) => CapabilityUpgrade.InferType(capability, unit);
+
     private static double FahrenheitToCelsius(double f) => (f - 32.0) * 5.0 / 9.0;
     private static double InHgToHectopascals(double v) => v * 33.8638866667;
     private static double MphToKmh(double v) => v * 1.609344;
@@ -135,6 +142,8 @@ public static class EcowittStateMapper
                 Unit = f.Unit,
                 Min = f.Min,
                 Max = f.Max,
+                Type = TypeOf(f.Capability, f.Unit),
+                Kind = ValueKind.Numeric,
             });
         }
 
@@ -142,7 +151,11 @@ public static class EcowittStateMapper
         {
             if (!fields.ContainsKey(field))
                 continue;
-            caps.Add(new CapabilityDescriptor { Key = capability, Label = label, Unit = UnitType.YesNo });
+            caps.Add(new CapabilityDescriptor
+            {
+                Key = capability, Label = label, Unit = UnitType.YesNo,
+                Type = TypeOf(capability, UnitType.YesNo), Kind = ValueKind.Boolean,
+            });
         }
 
         return caps;

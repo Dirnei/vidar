@@ -5,7 +5,7 @@ import { ConfigureDeviceModal } from '../components/ConfigureDeviceModal';
 import { CapabilityIcon, primaryCapabilityIcon } from '../components/CapabilityIcon';
 import { FilterPanel, MobileFilterDrawer } from '../components/FilterPanel';
 import { ManifestForm, initialValues, firstMissingRequired } from '../components/ManifestForm';
-import { deriveDeviceType } from '../utils/deviceType';
+import { deviceTypeLabel } from '../utils/deviceType';
 
 // One add-device form, generated from an `add-device` action an integration declares in its
 // manifest: one input per declared field, submitted through the generic action endpoint. Nothing
@@ -160,9 +160,9 @@ export function DiscoveredPage() {
     await loadData();
   }
 
-  // Derive device type for each discovered device
+  // Device type label for each discovered device, from its device class
   const devicesWithType = useMemo(
-    () => discovered.map(d => ({ ...d, deviceType: deriveDeviceType(d.capabilities.map(c => c.key), d.metadata) })),
+    () => discovered.map(d => ({ ...d, deviceType: deviceTypeLabel(d.deviceClass) })),
     [discovered],
   );
 

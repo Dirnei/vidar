@@ -28,15 +28,19 @@ public static class BsonClassMapRegistration
                 cm.MapIdProperty(r => r.Id);
             });
 
+            // Both device documents tolerate fields written by a newer version, so rolling the
+            // host back never makes stored devices unreadable.
             BsonClassMap.RegisterClassMap<DeviceConfiguration>(cm =>
             {
                 cm.AutoMap();
+                cm.SetIgnoreExtraElements(true);
                 cm.MapIdProperty(d => d.Id);
             });
 
             BsonClassMap.RegisterClassMap<DiscoveredDevice>(cm =>
             {
                 cm.AutoMap();
+                cm.SetIgnoreExtraElements(true);
                 cm.MapIdProperty(d => d.Id);
             });
 

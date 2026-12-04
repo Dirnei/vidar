@@ -8,4 +8,5 @@ public sealed class DiscoveredDevice
     public required List<CapabilityDescriptor> Capabilities { get; init; }
     public Dictionary<string, string> Metadata { get; init; } = new();
     public DateTime DiscoveredAt { get; init; }
+    public string? DeviceClass { get; set; }
 }

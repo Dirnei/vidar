@@ -112,9 +112,10 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
     }
 
     protected void Discover(Guid deviceId, string nativeId,
-        List<CapabilityDescriptor> capabilities, Dictionary<string, string> metadata)
+        List<CapabilityDescriptor> capabilities, Dictionary<string, string> metadata,
+        string? deviceClass = null)
     {
-        var msg = new DeviceDiscovered(deviceId, PluginId, nativeId, capabilities, metadata);
+        var msg = new DeviceDiscovered(deviceId, PluginId, nativeId, capabilities, metadata, deviceClass);
         Mediator.Tell(new Publish("device-discovered", msg));
     }
 

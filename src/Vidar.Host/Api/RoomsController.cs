@@ -90,7 +90,7 @@ public sealed class RoomsController : ControllerBase
             pluginStatuses.TryGetValue(d.CommunicationType, out var pluginStatus);
             var (health, healthReason) = DeviceHealthJoin.Effective(state?.Online, state?.HealthReason, pluginStatus);
             return new DeviceResponse(d.Id, d.Name, d.RoomId, room.Name, d.CommunicationType, d.Capabilities, stateDict, state?.Online, d.Settings, null, null,
-                health, healthReason, state?.LastUpdated);
+                health, healthReason, state?.LastUpdated, DeviceClassResolver.Resolve(d));
         }).ToList();
         return Ok(response);
     }

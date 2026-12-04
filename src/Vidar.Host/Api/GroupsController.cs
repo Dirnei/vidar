@@ -1,6 +1,7 @@
 using Akka.Actor;
 using Akka.Hosting;
 using Microsoft.AspNetCore.Mvc;
+using Vidar.Core.Capabilities;
 using Vidar.Core.Messages;
 using Vidar.Core.Model;
 using Vidar.Core.Sharding;
@@ -19,6 +20,7 @@ public sealed class GroupsController : ControllerBase
     private readonly IRoomRepository _roomRepo;
     private readonly IRequiredActor<DeviceTwinRegion> _twinRegion;
     private readonly ILogger<GroupsController> _logger;
+    private readonly CommandValidationOptions _validation;
 
     public GroupsController(
         IGroupRepository groupRepo,
@@ -26,8 +28,10 @@ public sealed class GroupsController : ControllerBase
         IDeviceStateRepository stateRepo,
         IRoomRepository roomRepo,
         IRequiredActor<DeviceTwinRegion> twinRegion,
-        ILogger<GroupsController> logger)
+        ILogger<GroupsController> logger,
+        CommandValidationOptions validation)
     {
+        _validation = validation;
         _groupRepo = groupRepo;
         _deviceRepo = deviceRepo;
         _stateRepo = stateRepo;
@@ -115,33 +119,54 @@ public sealed class GroupsController : ControllerBase
         var group = await _groupRepo.GetByIdAsync(id);
         if (group == null) return NotFound();
 
-        var value = UnwrapJsonElement(request.Value) ?? request.Value;
+        var value = CommandValue.FromJson(request.Value);
         var region = _twinRegion.ActorRef;
+
+        // Validate per member: members differ (one light dims, the next only switches), so the
+        // command goes to every member that accepts it and the others are skipped silently. Only
+        // when NO member accepts is the whole command rejected, with the first member's reason.
+        var commands = new List<DeviceCommand>();
+        CommandCheck? firstRejection = null;
+        var members = 0;
 
         foreach (var deviceId in group.DeviceIds)
         {
             var device = await _deviceRepo.GetByIdAsync(deviceId);
             if (device == null) continue;
-            var command = new DeviceCommand(deviceId, device.CommunicationType, device.NativeId, request.CapabilityKey, value);
+            members++;
+
+            var check = CommandValidator.Check(device.Capabilities, request.CapabilityKey, value);
+            object? forward = check.Normalized;
+            if (!check.Ok)
+            {
+                if (_validation.Enforce)
+                {
+                    firstRejection ??= check;
+                    _logger.LogInformation("Skipping group member {DeviceId} for command {Capability} (group {GroupId}): {Code} {Reason}",
+                        deviceId, request.CapabilityKey, id, check.Code, check.Message);
+                    continue;
+                }
+
+                _logger.LogWarning(
+                    "Command validation (warn mode): device {DeviceId} ({DeviceName}) capability {Capability} (group {GroupId}): {Code} {Reason} - forwarding unchanged",
+                    deviceId, device.Name, request.CapabilityKey, id, check.Code, check.Message);
+                forward = value;
+            }
+
+            commands.Add(new DeviceCommand(deviceId, device.CommunicationType, device.NativeId, request.CapabilityKey, forward!));
+        }
+
+        if (members > 0 && commands.Count == 0 && firstRejection is not null)
+            return BadRequest(new CommandRejectedResponse(firstRejection.Code!, firstRejection.Message!, request.CapabilityKey));
+
+        foreach (var command in commands)
+        {
             _logger.LogInformation("Sending command {Capability}={Value} to device {DeviceId} (group {GroupId})",
-                request.CapabilityKey, value, deviceId, id);
+                request.CapabilityKey, command.Value, command.DeviceId, id);
             region.Tell(command);
         }
 
         return Accepted();
-    }
-
-    private static object? UnwrapJsonElement(object? value)
-    {
-        if (value is not System.Text.Json.JsonElement el) return value;
-        return el.ValueKind switch
-        {
-            System.Text.Json.JsonValueKind.Number => el.TryGetInt64(out var l) ? l : el.GetDouble(),
-            System.Text.Json.JsonValueKind.True => true,
-            System.Text.Json.JsonValueKind.False => false,
-            System.Text.Json.JsonValueKind.String => el.GetString(),
-            _ => value
-        };
     }
 
     private static GroupResponse BuildGroupResponse(

@@ -1,42 +1,46 @@
-export type DeviceType =
-  | 'Camera'
-  | 'Light'
-  | 'Cover'
-  | 'Switch'
-  | 'Sensor'
-  | 'Motion Sensor'
-  | 'Contact Sensor'
-  | 'Remote'
-  | 'Client'
-  | 'Power Monitor'
-  | 'Network Switch'
-  | 'Network Router'
-  | 'Network AccessPoint'
-  | 'Unknown';
+// What kind of thing a device is, as a label and an icon. The device class comes from the
+// platform (declared by the integration or inferred there from the capability types); the
+// frontend never guesses it from capability keys.
 
-export function deriveDeviceType(capabilities: string[], metadata?: Record<string, string>): DeviceType {
-  const caps = new Set(capabilities);
+interface DeviceTypeInfo {
+  label: string;
+  // A CapabilityIcon name.
+  icon: string;
+}
 
-  if (caps.has('camera')) return 'Camera';
-  if (caps.has('light')) return 'Light';
-  if (caps.has('cover')) return 'Cover';
-  if (caps.has('switch') && !caps.has('light')) return 'Switch';
-  if (caps.has('contact')) return 'Contact Sensor';
-  if (caps.has('motion') && !caps.has('switch') && !caps.has('light')) return 'Motion Sensor';
-  if (caps.has('action')) return 'Remote';
-  if (caps.has('presence')) return 'Client';
+const DEVICE_TYPES: Record<string, DeviceTypeInfo> = {
+  light: { label: 'Light', icon: 'light' },
+  switch: { label: 'Switch', icon: 'switch' },
+  cover: { label: 'Cover', icon: 'cover' },
+  sensor: { label: 'Sensor', icon: 'temperature' },
+  motion_sensor: { label: 'Motion Sensor', icon: 'motion' },
+  contact_sensor: { label: 'Contact Sensor', icon: 'contact' },
+  remote: { label: 'Remote', icon: 'action' },
+  presence: { label: 'Client', icon: 'presence' },
+  power_meter: { label: 'Power Monitor', icon: 'power' },
+  climate: { label: 'Climate', icon: 'temperature' },
+  fan: { label: 'Fan', icon: 'switch' },
+  vacuum: { label: 'Vacuum', icon: 'switch' },
+  tv: { label: 'TV', icon: 'switch' },
+  media_player: { label: 'Media Player', icon: 'switch' },
+  printer: { label: '3D Printer', icon: 'switch' },
+  camera: { label: 'Camera', icon: 'camera' },
+  appliance: { label: 'Appliance', icon: 'switch' },
+  energy_system: { label: 'Energy System', icon: 'solarProduction' },
+  weather_station: { label: 'Weather Station', icon: 'temperature' },
+  network_switch: { label: 'Network Switch', icon: 'presence' },
+  network_router: { label: 'Network Router', icon: 'presence' },
+  network_access_point: { label: 'Network AccessPoint', icon: 'presence' },
+  unknown: { label: 'Unknown', icon: 'switch' },
+};
 
-  if (metadata) {
-    const features = metadata.features ?? '';
-    if (features.includes('switching')) return 'Network Switch';
-    if (features.includes('routing')) return 'Network Router';
-    if (features.includes('access_point')) return 'Network AccessPoint';
-  }
+/** The type label for a device class; a class without a built-in label is shown as itself. */
+export function deviceTypeLabel(deviceClass: string | null | undefined): string {
+  if (!deviceClass) return DEVICE_TYPES.unknown.label;
+  return DEVICE_TYPES[deviceClass]?.label ?? deviceClass;
+}
 
-  if ((caps.has('power') || caps.has('energy')) && !caps.has('switch') && !caps.has('light') && !caps.has('cover'))
-    return 'Power Monitor';
-  if ((caps.has('temperature') || caps.has('humidity')) && !caps.has('switch') && !caps.has('light') && !caps.has('cover'))
-    return 'Sensor';
-
-  return 'Unknown';
+/** The CapabilityIcon name for a device class. */
+export function deviceTypeIcon(deviceClass: string | null | undefined): string {
+  return DEVICE_TYPES[deviceClass ?? 'unknown']?.icon ?? DEVICE_TYPES.unknown.icon;
 }

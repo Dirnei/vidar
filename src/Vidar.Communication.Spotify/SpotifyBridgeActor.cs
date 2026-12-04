@@ -71,6 +71,11 @@ public sealed class SpotifyBridgeActor : PluginActorBase
     private sealed record ExchangeFailed(string Error);
     private sealed record FetchFailed(string Error);
     private sealed class RefreshNow { public static readonly RefreshNow Instance = new(); }
+    // Re-announces accepted devices so the host syncs their stored capability descriptors (see
+    // AnnounceAcceptedDevices).
+    private sealed class AnnounceAccepted { public static readonly AnnounceAccepted Instance = new(); }
+    private static readonly TimeSpan AnnounceDelay = TimeSpan.FromSeconds(20);
+    private int _announcesLeft = 3;
     private sealed record VolumesLoaded(Dictionary<string, int> Volumes);
     private sealed record DevicesFetched(SpotifyPlayback Playback, IReadOnlyList<SpotifyDevice> Devices);
     private sealed record VolumeChanged(string NativeId, int Volume);
@@ -86,6 +91,7 @@ public sealed class SpotifyBridgeActor : PluginActorBase
 
         Receive<DeviceCommand>(cmd => { _ = HandleCommandAsync(cmd); });
         Receive<RefreshNow>(msg => { _ = FetchAllAsync(); });
+        Receive<AnnounceAccepted>(_ => AnnounceAcceptedDevices());
         Receive<VolumesLoaded>(m => _volumes = m.Volumes);
         Receive<DevicesFetched>(OnDevicesFetched);
         Receive<FetchFailed>(m => ReportFailure(m.Error));
@@ -159,6 +165,26 @@ public sealed class SpotifyBridgeActor : PluginActorBase
         RegisterOAuthListener();
         // Load persisted volumes off the actor thread; VolumesLoaded copies them in on receipt.
         _volumeStore.LoadAsync().PipeTo(Self, success: v => new VolumesLoaded(v));
+        Timers.StartSingleTimer("announce-accepted", AnnounceAccepted.Instance, AnnounceDelay);
+    }
+
+    // A fetch only discovers speakers that are not accepted yet, so an accepted device's stored
+    // descriptors would never pick up a changed capability set (e.g. `refresh`, or `track` becoming
+    // an enum) - and the host validates commands against what is stored. Re-announce the accepted
+    // devices under their own ids; the discovery manager syncs the configured device from it.
+    // Delayed and repeated because a publish right after joining the cluster is silently lost.
+    private void AnnounceAcceptedDevices()
+    {
+        foreach (var (nativeId, deviceId) in _accepted)
+        {
+            var isPlayer = nativeId == PlayerNativeId;
+            Discover(deviceId, nativeId,
+                isPlayer ? SpotifyCapabilities.BuildPlayer() : SpotifyCapabilities.Build(),
+                new Dictionary<string, string> { ["name"] = isPlayer ? "Spotify Player" : nativeId },
+                SpotifyCapabilities.DeviceClass);
+        }
+        if (--_announcesLeft > 0)
+            Timers.StartSingleTimer("announce-accepted", AnnounceAccepted.Instance, AnnounceDelay);
     }
 
     private void RegisterOAuthListener() =>
@@ -354,12 +380,12 @@ public sealed class SpotifyBridgeActor : PluginActorBase
             if (GetDeviceId(d.Id) is not null) continue;             // already accepted by id
             if (_accepted.Count > 0 && AcceptedNameMatches(d.Name)) continue; // reconcile-by-name guard
             Discover(Guid.NewGuid(), d.Id, SpotifyCapabilities.Build(),
-                new Dictionary<string, string> { ["name"] = d.Name });
+                new Dictionary<string, string> { ["name"] = d.Name }, SpotifyCapabilities.DeviceClass);
         }
         // Also surface the central "Spotify Player" device (control-from-one-place + device picker).
         if (GetDeviceId(PlayerNativeId) is null)
             Discover(Guid.NewGuid(), PlayerNativeId, SpotifyCapabilities.BuildPlayer(),
-                new Dictionary<string, string> { ["name"] = "Spotify Player" });
+                new Dictionary<string, string> { ["name"] = "Spotify Player" }, SpotifyCapabilities.DeviceClass);
 
         // 2) Persist any live volumes that changed.
         var changed = false;

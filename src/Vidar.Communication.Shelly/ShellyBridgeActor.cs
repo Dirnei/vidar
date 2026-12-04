@@ -79,7 +79,23 @@ public sealed class ShellyBridgeActor : PluginActorBase
                 var boolValue = cmd.Value != null ? CoerceToBool(cmd.Value) : null;
                 Log.Info("Coerced: numeric={Numeric}, bool={Bool}", numericValue?.ToString() ?? "null", boolValue?.ToString() ?? "null");
 
-                if (device.Generation == 1)
+                // A light command arrives as an object of fields ({on}, {brightness}); the scalar
+                // forms handled further down are no longer reachable through the API.
+                if (cmd.CapabilityKey == "light" && cmd.Value is IReadOnlyDictionary<string, object> lightFields)
+                {
+                    var on = lightFields.TryGetValue("on", out var onValue) ? CoerceToBool(onValue) : null;
+                    var brightness = lightFields.TryGetValue("brightness", out var brValue) ? CoerceToInt(brValue) : null;
+                    if (on.HasValue || brightness.HasValue)
+                    {
+                        requestSent = true;
+                        // Dimming alone switches the light on, as the scalar brightness form did.
+                        if (device.Generation == 1)
+                            await _httpClient.Gen1SetLightAsync(device.Host, 0, on: on ?? true, brightness: brightness);
+                        else
+                            await _httpClient.SetLightAsync(device.Host, 0, on: on ?? true, brightness: brightness);
+                    }
+                }
+                else if (device.Generation == 1)
                 {
                     if (cmd.CapabilityKey == "switch" && boolValue.HasValue)
                     {

@@ -188,7 +188,7 @@ public sealed class DreoBridgeActor : PluginActorBase
                 ["serial"] = serial,
                 ["model"] = cred.Model,
                 ["name"] = name,
-            });
+            }, DreoModelRegistry.DeviceClass);
 
             Log.Info("Discovered Dreo device {Serial} ({Model})", serial, cred.Model);
         }
@@ -279,16 +279,5 @@ public sealed class DreoBridgeActor : PluginActorBase
     }
 
     private static List<CapabilityDescriptor> BuildCapabilities(string model) =>
-        DreoModelRegistry.Resolve(model).Capabilities
-            .Select(c => new CapabilityDescriptor
-            {
-                Key = c.Key,
-                Label = c.Label,
-                Unit = Enum.Parse<UnitType>(c.Unit),
-                Commandable = c.Commandable,
-                Min = c.Min,
-                Max = c.Max,
-                Options = c.Options,
-            })
-            .ToList();
+        DreoModelRegistry.BuildDescriptors(model);
 }

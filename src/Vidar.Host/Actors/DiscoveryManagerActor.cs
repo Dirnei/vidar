@@ -1,6 +1,7 @@
 using Akka.Actor;
 using Akka.Cluster.Tools.PublishSubscribe;
 using Akka.Event;
+using Vidar.Core.Capabilities;
 using Vidar.Core.Messages;
 using Vidar.Core.Model;
 using Vidar.Host.Persistence;
@@ -18,15 +19,24 @@ public sealed class DiscoveryManagerActor : ReceiveActor
     {
         ReceiveAsync<DeviceDiscovered>(async msg =>
         {
+            // Descriptors from workers built before the semantic model carry no type/shape: fill
+            // the gaps here, once, so everything stored (and validated against) is complete.
+            // Declared values are never touched.
+            var capabilities = CapabilityUpgrade.UpgradeAll(msg.Capabilities);
+            var deviceClass = string.IsNullOrWhiteSpace(msg.DeviceClass)
+                ? DeviceClassInference.Infer(capabilities, msg.Metadata)
+                : msg.DeviceClass;
+
             var existing = await discoveredRepo.GetByNativeIdAsync(msg.CommunicationType, msg.NativeId);
             var discovered = new DiscoveredDevice
             {
                 Id = existing?.Id ?? msg.DeviceId,
                 CommunicationType = msg.CommunicationType,
                 NativeId = msg.NativeId,
-                Capabilities = msg.Capabilities.ToList(),
+                Capabilities = capabilities,
                 Metadata = msg.Metadata,
-                DiscoveredAt = existing?.DiscoveredAt ?? DateTime.UtcNow
+                DiscoveredAt = existing?.DiscoveredAt ?? DateTime.UtcNow,
+                DeviceClass = deviceClass
             };
             await discoveredRepo.UpsertAsync(discovered);
 
@@ -40,13 +50,15 @@ public sealed class DiscoveryManagerActor : ReceiveActor
                 // capability can change its unit, commandable flag, or range between plugin
                 // versions (e.g. a vacuum action moving from OnOff to Action); a key-only check
                 // would leave the configured device on stale metadata.
-                if (CapabilitiesSignature(msg.Capabilities) != CapabilitiesSignature(configured.Capabilities))
+                if (CapabilitiesSignature(capabilities) != CapabilitiesSignature(configured.Capabilities)
+                    || configured.DeviceClass != deviceClass)
                 {
                     configured.Capabilities.Clear();
-                    configured.Capabilities.AddRange(msg.Capabilities);
+                    configured.Capabilities.AddRange(capabilities);
+                    configured.DeviceClass = deviceClass;
                     await deviceRepo.UpdateAsync(configured);
-                    _log.Info("Synced capabilities for configured device {NativeId}: {Caps}",
-                        msg.NativeId, string.Join(",", msg.Capabilities.Select(c => c.Key)));
+                    _log.Info("Synced capabilities for configured device {NativeId} ({Class}): {Caps}",
+                        msg.NativeId, deviceClass, string.Join(",", capabilities.Select(c => c.Key)));
                 }
             }
         });
@@ -89,11 +101,21 @@ public sealed class DiscoveryManagerActor : ReceiveActor
 
     // Structural fingerprint of a capability set — order-independent, covering every field that
     // affects how a capability is rendered or commanded, so any descriptor change triggers a re-sync.
-    private static string CapabilitiesSignature(IEnumerable<Vidar.Core.Capabilities.CapabilityDescriptor> caps) =>
+    internal static string CapabilitiesSignature(IEnumerable<CapabilityDescriptor> caps) =>
         string.Join(";", caps
             .OrderBy(c => c.Key, StringComparer.Ordinal)
             .Select(c => $"{c.Key}|{c.Label}|{c.Unit}|{c.Commandable}|{c.Min}|{c.Max}|" +
-                (c.Options is null ? "" : string.Join(",", c.Options.Select(o => $"{o.Value}:{o.Label}")))));
+                OptionsSignature(c.Options) +
+                $"|{c.Type}|{c.Kind}|{c.Step}|{ValuesSignature(c.Values)}|" +
+                (c.Fields is null ? "" : string.Join(",", c.Fields.Select(f =>
+                    $"{f.Key}:{f.Label}:{f.Kind}:{f.Unit}:{f.Commandable}:{f.Min}:{f.Max}:{f.Step}:" +
+                    $"{ValuesSignature(f.Values)}:{OptionsSignature(f.Options)}")))));
+
+    private static string OptionsSignature(IEnumerable<CapabilityOption>? options) =>
+        options is null ? "" : string.Join(",", options.Select(o => $"{o.Value}:{o.Label}"));
+
+    private static string ValuesSignature(IEnumerable<string>? values) =>
+        values is null ? "" : string.Join("/", values);
 
     protected override void PreStart()
     {

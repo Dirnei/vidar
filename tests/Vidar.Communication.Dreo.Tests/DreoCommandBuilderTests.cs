@@ -42,6 +42,42 @@ public class DreoCommandBuilderTests
     }
 
     [Fact]
+    public void Build_Light_OnField_EmitsLightonBool()
+    {
+        var on = Params("light", new Dictionary<string, object> { ["on"] = true });
+        Assert.True(on.GetProperty("lighton").GetBoolean());
+        Assert.Single(on.EnumerateObject());
+
+        Assert.False(Params("light", new Dictionary<string, object> { ["on"] = false }).GetProperty("lighton").GetBoolean());
+    }
+
+    [Fact]
+    public void Build_Light_BrightnessField_EmitsBrightnessInt()
+    {
+        var p = Params("light", new Dictionary<string, object> { ["brightness"] = 75d });
+        Assert.Equal(75, p.GetProperty("brightness").GetInt32());
+        Assert.Single(p.EnumerateObject());
+
+        // Dreo brightness starts at 1.
+        Assert.Equal(1, Params("light", new Dictionary<string, object> { ["brightness"] = 0d }).GetProperty("brightness").GetInt32());
+        Assert.Equal(40, Params("light", new Dictionary<string, object> { ["brightness"] = 40L }).GetProperty("brightness").GetInt32());
+    }
+
+    [Fact]
+    public void Build_Light_BothFields_EmitsBoth()
+    {
+        var p = Params("light", new Dictionary<string, object> { ["on"] = true, ["brightness"] = 30d });
+        Assert.True(p.GetProperty("lighton").GetBoolean());
+        Assert.Equal(30, p.GetProperty("brightness").GetInt32());
+    }
+
+    [Fact]
+    public void Build_Light_NoKnownField_ReturnsNull()
+    {
+        Assert.Null(DreoCommandBuilder.Build("light", new Dictionary<string, object> { ["color_temp"] = 300d }));
+    }
+
+    [Fact]
     public void Build_ColorTemp_EmitsColortempInt()
     {
         Assert.Equal(40, Params("light_color_temp", 40d).GetProperty("colortemp").GetInt32());

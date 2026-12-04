@@ -2,6 +2,25 @@ import type { Room, Device, DiscoveredDevice, DeviceGroup, CommandPayload, Confi
 
 const BASE = '/api';
 
+// A failed request. When the server explains itself (`{ code, message }`, as a rejected command
+// does), `message` is that readable explanation and `code` the machine-readable reason.
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** The text to show a person for a failed request. */
+export function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : 'The request failed';
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     headers: { 'Content-Type': 'application/json', ...init?.headers },
@@ -9,7 +28,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const text = await res.text().catch(() => res.statusText);
-    throw new Error(`${res.status} ${text}`);
+    let message = `${res.status} ${text}`;
+    let code: string | undefined;
+    try {
+      const body = JSON.parse(text) as { message?: unknown; code?: unknown };
+      if (typeof body?.message === 'string') {
+        message = body.message;
+        if (typeof body.code === 'string') code = body.code;
+      }
+    } catch { /* not JSON: keep the raw text */ }
+    throw new ApiError(message, res.status, code);
   }
   if (res.status === 204 || res.status === 202) return undefined as T;
   return res.json() as Promise<T>;

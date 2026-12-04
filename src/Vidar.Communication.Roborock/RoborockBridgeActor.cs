@@ -103,7 +103,7 @@ public sealed class RoborockBridgeActor : PluginActorBase
                 new Dictionary<string, string>
                 {
                     ["duid"] = duid, ["model"] = cred.Model, ["name"] = name,
-                });
+                }, RoborockModelRegistry.DeviceClass);
             Log.Info("Discovered Roborock device {Duid} ({Model})", duid, cred.Model);
         }
     }

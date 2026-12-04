@@ -69,7 +69,7 @@ public sealed class LoxoneBridgeActor : PluginActorBase
                     ["name"] = control.Name,
                     ["loxoneRoomUuid"] = control.RoomUuid ?? "",
                     ["loxoneRoomName"] = roomName,
-                });
+                }, LoxoneControlMapper.DeviceClass(control));
             }
 
             // Reply with the uuid->deviceId map so the child can tag DeviceStateUpdates and route

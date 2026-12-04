@@ -8,4 +8,5 @@ public sealed record DiscoveredDeviceResponse(
     string NativeId,
     List<CapabilityDescriptor> Capabilities,
     Dictionary<string, string> Metadata,
-    DateTime DiscoveredAt);
+    DateTime DiscoveredAt,
+    string DeviceClass = "unknown");

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import type { Device, Room, StateHistoryEntry, CommandHistoryEntry, CapabilityDescriptor, UnitType } from '../types';
-import { getDevice, getRooms, sendCommand, updateDeviceSettings, deleteDevice, getDeviceStateHistory, getDeviceCommandHistory } from '../api/client';
+import type { Device, Room, StateHistoryEntry, CommandHistoryEntry, CapabilityDescriptor, CapabilityField, UnitType } from '../types';
+import { getDevice, getRooms, sendCommand, updateDeviceSettings, deleteDevice, getDeviceStateHistory, getDeviceCommandHistory, errorMessage } from '../api/client';
 import { subscribeDeviceHealth, subscribeDeviceState, subscribePluginHealth } from '../api/sse';
 import { relativeTimeAgo } from '../utils/relativeTime';
 import { useCoalescedReload } from '../utils/coalesce';
+import { deviceTypeLabel } from '../utils/deviceType';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { ProgressBar } from '../components/ProgressBar';
 import { StatusDot } from '../components/StatusDot';
@@ -43,6 +44,9 @@ export function DeviceDetailPage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [updateSent, setUpdateSent] = useState(false);
+  // The last rejected command: which capability, and the platform's reason. Shown next to that
+  // capability's control until a command to it succeeds.
+  const [cmdError, setCmdError] = useState<CommandError | null>(null);
 
   const loadDevice = useCallback(async () => {
     if (!id) return;
@@ -150,10 +154,21 @@ export function DeviceDetailPage() {
     }
   }
 
-  async function cmd(capability: string, value: unknown) {
-    if (!id) return;
-    await sendCommand(id, { capabilityKey: capability, value });
+  // Sends a command and reloads. A rejected command (wrong shape, out of range, ...) is not thrown
+  // further: its reason is kept for display, and the reload puts every control back on the
+  // device's actual state. Resolves to whether the command was accepted.
+  async function cmd(capability: string, value: unknown): Promise<boolean> {
+    if (!id) return false;
+    let accepted = true;
+    try {
+      await sendCommand(id, { capabilityKey: capability, value });
+      setCmdError(prev => (prev?.key === capability ? null : prev));
+    } catch (e) {
+      accepted = false;
+      setCmdError({ key: capability, message: errorMessage(e) });
+    }
     await loadDevice();
+    return accepted;
   }
 
   if (loading) {
@@ -175,6 +190,11 @@ export function DeviceDetailPage() {
   // Effective health (joined with the owning integration server-side); legacy fallback.
   const isOffline = (device.health ?? (device.online === false ? 'unreachable' : 'online')) === 'unreachable';
   const lastUpdatedAgo = relativeTimeAgo(device.lastUpdated);
+  const renderCard = (cap: CapabilityDescriptor) =>
+    withCommandError(renderCapabilityCard(cap, state, cmd, device, updateSent, setUpdateSent), cap.key, cmdError);
+  // For the integration-wide cards: the rejection of any command the card itself sent.
+  const cardError = (sentByCard: (key: string) => boolean) =>
+    cmdError && sentByCard(cmdError.key) ? <CommandErrorLine message={cmdError.message} /> : null;
   return (
     <div className="main-inner">
     <div className="page-content">
@@ -219,7 +239,7 @@ export function DeviceDetailPage() {
             </button>
           </div>
           <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 6 }}>
-            {device.communicationType}
+            {deviceTypeLabel(device.deviceClass)} · {device.communicationType}
             {device.capabilities.length > 0 && ' · '}
             {device.capabilities.map(c => c.label).join(' · ')}
           </div>
@@ -356,36 +376,41 @@ export function DeviceDetailPage() {
           {device.communicationType === 'spotify' ? (
             <div style={{ gridColumn: '1 / -1' }}>
               <SpotifyPlayerCard device={device} state={state} cmd={cmd} />
+              {cardError(() => true)}
             </div>
           ) : device.communicationType === 'samsung' ? (
             // The TV's ~25 capabilities are all consumed by the card (a remote, not 25 tiles).
             <div style={{ gridColumn: '1 / -1' }}>
               <SamsungTvCard device={device} state={state} cmd={cmd} />
+              {cardError(() => true)}
             </div>
           ) : device.communicationType === 'bambu' ? (
             <div style={{ gridColumn: '1 / -1' }}>
               <BambuPrinterCard device={device} state={state} cmd={cmd} />
+              {cardError(() => true)}
             </div>
           ) : device.capabilities.some(c => c.key === 'vacuum.state') ? (
             <>
               <div style={{ gridColumn: '1 / -1' }}>
                 <VacuumCard device={device} state={state} cmd={cmd} />
+                {cardError(key => key.startsWith('vacuum.'))}
               </div>
               {device.capabilities
                 .filter(c => !c.key.startsWith('vacuum.'))
-                .map(cap => renderCapabilityCard(cap, state, cmd, device, updateSent, setUpdateSent))}
+                .map(renderCard)}
             </>
           ) : device.capabilities.some(c => c.key === 'target_temp') ? (
             <>
               <div style={{ gridColumn: '1 / -1' }}>
                 <ClimateCard device={device} state={state} cmd={cmd} />
+                {cardError(key => CLIMATE_KEYS.has(key))}
               </div>
               {device.capabilities
                 .filter(c => !CLIMATE_KEYS.has(c.key))
-                .map(cap => renderCapabilityCard(cap, state, cmd, device, updateSent, setUpdateSent))}
+                .map(renderCard)}
             </>
           ) : (
-            device.capabilities.map(cap => renderCapabilityCard(cap, state, cmd, device, updateSent, setUpdateSent))
+            device.capabilities.map(renderCard)
           )}
         </div>
       )}
@@ -723,14 +748,185 @@ function formatWithUnit(val: unknown, unit: UnitType): string {
   return String(val);
 }
 
-function isBooleanUnit(unit: UnitType): boolean {
-  return unit === 'OnOff' || unit === 'OpenClosed' || unit === 'Detected' || unit === 'YesNo';
-}
-
 // Capabilities with a bespoke rich card below; everything else commandable uses the generic control.
 // light_color / light_white / light_color_temp are Loxone RGBW/tunable-white siblings of the
 // composite `light` capability — they render folded into the light card, not as separate cards.
-const RICH_CONTROL_KEYS = new Set(['switch', 'dimmer', 'light', 'light_color', 'light_white', 'light_color_temp', 'cover']);
+const RICH_CONTROL_KEYS = new Set(['switch', 'dimmer', 'light', 'light_color', 'light_white', 'light_color_temp', 'cover', 'update']);
+
+// --- Rejected commands ---
+
+interface CommandError {
+  key: string;
+  message: string;
+}
+
+// The platform's reason for rejecting a command, shown with the control that sent it.
+function CommandErrorLine({ message }: { message: string }) {
+  return (
+    <div role="alert" style={{ marginTop: 10, fontSize: 12, lineHeight: 1.4, color: 'var(--accent-red)' }}>
+      {message}
+    </div>
+  );
+}
+
+// The card a capability's rejection belongs to: the Loxone light siblings live in the light card.
+function errorCardKey(key: string): string {
+  return key === 'light_color' || key === 'light_white' || key === 'light_color_temp' ? 'light' : key;
+}
+
+// Appends the rejection reason inside the capability's own card.
+function withCommandError(card: React.ReactNode, capKey: string, error: CommandError | null): React.ReactNode {
+  if (!error || errorCardKey(error.key) !== capKey) return card;
+  if (!React.isValidElement<{ children?: React.ReactNode }>(card)) return card;
+  return React.cloneElement(card, undefined,
+    ...React.Children.toArray(card.props.children),
+    <CommandErrorLine key="command-error" message={error.message} />);
+}
+
+// --- Generic controls, chosen from the capability's declared shape ---
+
+const compactSelectStyle: React.CSSProperties = {
+  width: '100%', padding: '8px 10px',
+  background: 'var(--bg-hover)', color: 'var(--text-primary)',
+  border: '1px solid var(--border-default)', borderRadius: 'var(--radius-sm)',
+  fontFamily: 'var(--font-body)', fontSize: 14, cursor: 'pointer',
+};
+
+const fieldRowLabelStyle: React.CSSProperties = { fontSize: 12, color: 'var(--text-muted)' };
+
+// A text value: type it, then send it.
+function TextCommand({ label, placeholder, onSend }: { label: string; placeholder?: string; onSend: (text: string) => void }) {
+  const [draft, setDraft] = useState('');
+  const ready = draft.trim().length > 0;
+  return (
+    <form
+      style={{ display: 'flex', gap: 8, marginTop: 10 }}
+      onSubmit={e => {
+        e.preventDefault();
+        if (!ready) return;
+        onSend(draft);
+        setDraft('');
+      }}
+    >
+      <input
+        type="text"
+        value={draft}
+        aria-label={label}
+        placeholder={placeholder ?? 'New value'}
+        onChange={e => setDraft(e.target.value)}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+        style={{ ...fieldInputStyle, padding: '8px 10px', minWidth: 0 }}
+      />
+      <button
+        type="submit"
+        className="btn-secondary"
+        disabled={!ready}
+        style={{ flexShrink: 0, fontSize: 13, padding: '8px 14px', opacity: ready ? 1 : 0.5 }}
+      >
+        Send
+      </button>
+    </form>
+  );
+}
+
+function formatFieldValue(field: CapabilityField, value: unknown): string {
+  if (value == null) return '—';
+  if (field.options && typeof value === 'number') {
+    const option = field.options.find(o => o.value === value);
+    if (option) return option.label;
+  }
+  return formatWithUnit(value, field.unit);
+}
+
+// The control for one commandable field of a composite; sends an object with only that field.
+function FieldControl({ field, value, accent, onChange }: {
+  field: CapabilityField; value: unknown; accent: string; onChange: (value: unknown) => void;
+}) {
+  switch (field.kind) {
+    case 'Boolean':
+      return <ToggleSwitch checked={value === true} onChange={onChange} />;
+    case 'Numeric': {
+      if (field.options && field.options.length > 0) {
+        const options = field.options;
+        return (
+          <select
+            aria-label={field.label}
+            style={compactSelectStyle}
+            value={typeof value === 'number' ? String(value) : ''}
+            onChange={e => {
+              const picked = options.find(o => String(o.value) === e.target.value);
+              if (picked) onChange(picked.value);
+            }}
+          >
+            {typeof value !== 'number' && <option value="" disabled>—</option>}
+            {options.map(o => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
+          </select>
+        );
+      }
+      const min = field.min ?? 0;
+      return (
+        <SliderControl value={typeof value === 'number' ? value : min} min={min} max={field.max ?? 100}
+          step={field.step ?? undefined} accentColor={accent} onCommit={onChange} />
+      );
+    }
+    case 'Enum': {
+      const values = field.values ?? [];
+      if (values.length === 0) return <TextCommand label={field.label} onSend={onChange} />;
+      return (
+        <select
+          aria-label={field.label}
+          style={compactSelectStyle}
+          value={typeof value === 'string' && values.includes(value) ? value : ''}
+          onChange={e => onChange(e.target.value)}
+        >
+          {!(typeof value === 'string' && values.includes(value)) && <option value="" disabled>—</option>}
+          {values.map(v => <option key={v} value={v}>{v}</option>)}
+        </select>
+      );
+    }
+    default:
+      return <TextCommand label={field.label} onSend={onChange} />;
+  }
+}
+
+// A composite capability without a bespoke card: every declared field with its label and value,
+// and a control for each field the capability lets you command.
+function CompositeFields({ cap, value, accent, onCommand }: {
+  cap: CapabilityDescriptor; value: unknown; accent: string; onCommand?: (fields: Record<string, unknown>) => void;
+}) {
+  const current = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  // An undeclared field list still shows what the device reports rather than "[object Object]".
+  const fields: CapabilityField[] = cap.fields && cap.fields.length > 0
+    ? cap.fields
+    : Object.keys(current).map(key => ({ key, label: key, kind: 'String', unit: 'Text', commandable: false }));
+
+  if (fields.length === 0) return <div style={capValueStyle('var(--text-muted)')}>—</div>;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {fields.map(field => {
+        const commandable = !!onCommand && cap.commandable && field.commandable;
+        return (
+          <div key={field.key}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
+              <span style={fieldRowLabelStyle}>{field.label}</span>
+              <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-primary)', textAlign: 'right', overflowWrap: 'anywhere' }}>
+                {formatFieldValue(field, current[field.key])}
+              </span>
+            </div>
+            {commandable && (
+              <div style={{ marginTop: 6 }}>
+                <FieldControl field={field} value={current[field.key]} accent={accent}
+                  onChange={v => onCommand({ [field.key]: v })} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 // Loxone room-controller (climate) capabilities rendered together inside ClimateCard — folded
 // out of the generic per-capability grid the same way vacuum.* is folded out of VacuumCard.
@@ -739,21 +935,22 @@ const CLIMATE_KEYS = new Set(['temperature', 'target_temp', 'climate_mode', 'val
 function renderCapabilityCard(
   cap: CapabilityDescriptor,
   state: Record<string, unknown>,
-  cmd: (capability: string, value: unknown) => void,
+  cmd: (capability: string, value: unknown) => Promise<boolean>,
   device: Device,
   updateSent?: boolean,
   setUpdateSent?: (v: boolean) => void,
 ) {
   const accent = capAccentColor(cap.key);
 
-  // Generic, metadata-driven control: any commandable capability without a bespoke card
-  // becomes the right input from its unit — a toggle for on/off, a slider for ranged numbers.
+  // Generic, descriptor-driven control: any commandable capability without a bespoke card
+  // becomes the right input for its declared shape — a button for a trigger, a toggle for a
+  // boolean, a slider or a picker for a number, a picker for an enum, an input for text.
   // This is what makes cloud devices like the Dyson fan controllable, not just readable.
   if (cap.commandable && !RICH_CONTROL_KEYS.has(cap.key)) {
     const raw = state[cap.key];
-    // A momentary action (e.g. a vacuum's Start / Dock / Locate) is a fire-and-forget command
+    // A trigger (e.g. a vacuum's Start / Dock / Locate) is a fire-and-forget command
     // with no persistent state, so it renders as a button — never a toggle.
-    if (cap.unit === 'Action') {
+    if (cap.valueKind === 'Trigger') {
       return (
         <div key={cap.key} style={capCardStyle}>
           <Indicator color={accent} />
@@ -768,7 +965,7 @@ function renderCapabilityCard(
         </div>
       );
     }
-    if (isBooleanUnit(cap.unit)) {
+    if (cap.valueKind === 'Boolean') {
       const isOn = Boolean(raw);
       return (
         <div key={cap.key} style={capCardStyle}>
@@ -783,21 +980,20 @@ function renderCapabilityCard(
         </div>
       );
     }
-    // Enumerated choice -> labeled dropdown (e.g. a ceiling fan's mode: Straight/Natural/Sleep/Reverse).
-    if (cap.options && cap.options.length > 0) {
-      const current = typeof raw === 'number' ? raw : undefined;
-      return (
-        <div key={cap.key} style={capCardStyle}>
-          <Indicator color={accent} />
-          <div style={capLabelStyle}>{cap.label}</div>
-          <EnumPicker options={cap.options} value={current} accent={accent} onChange={v => cmd(cap.key, v)} />
-        </div>
-      );
-    }
+    if (cap.valueKind === 'Numeric') {
+      // Labeled numeric choices -> dropdown (e.g. a ceiling fan's mode: Straight/Natural/Sleep/Reverse).
+      if (cap.options && cap.options.length > 0) {
+        const current = typeof raw === 'number' ? raw : undefined;
+        return (
+          <div key={cap.key} style={capCardStyle}>
+            <Indicator color={accent} />
+            <div style={capLabelStyle}>{cap.label}</div>
+            <EnumPicker options={cap.options} value={current} accent={accent} onChange={v => cmd(cap.key, v)} />
+          </div>
+        );
+      }
 
-    // Ranged numeric control -> slider. Commandable strings (e.g. cleanSegments room lists) have
-    // no generic input yet, so they fall through to the read-only default below.
-    if (cap.unit !== 'Text' && cap.unit !== 'Url') {
+      // Ranged number -> slider.
       const num = typeof raw === 'number' ? raw : (cap.min ?? 0);
       return (
         <div key={cap.key} style={capCardStyle}>
@@ -805,9 +1001,45 @@ function renderCapabilityCard(
           <div style={capLabelStyle}>{cap.label}</div>
           <div style={capValueStyle(accent)}>{formatWithUnit(num, cap.unit)}</div>
           <div style={{ marginTop: 12 }}>
-            <SliderControl value={num} min={cap.min ?? 0} max={cap.max ?? 100}
+            <SliderControl value={num} min={cap.min ?? 0} max={cap.max ?? 100} step={cap.step ?? undefined}
               accentColor={accent} onCommit={v => cmd(cap.key, v)} />
           </div>
+        </div>
+      );
+    }
+    // Enum -> a picker over its text values, the current one selected.
+    if (cap.valueKind === 'Enum' && cap.values && cap.values.length > 0) {
+      const current = typeof raw === 'string' ? raw : undefined;
+      return (
+        <div key={cap.key} style={capCardStyle}>
+          <Indicator color={accent} />
+          <div style={capLabelStyle}>{cap.label}</div>
+          <EnumPicker options={cap.values.map(v => ({ value: v, label: v }))} value={current} accent={accent}
+            onChange={v => cmd(cap.key, v)} />
+        </div>
+      );
+    }
+    // Text (and an enum that lists no values) -> the current value, and an input with a send button.
+    if (cap.valueKind === 'String' || cap.valueKind === 'Enum') {
+      return (
+        <div key={cap.key} style={capCardStyle}>
+          <Indicator color={accent} />
+          <div style={capLabelStyle}>{cap.label}</div>
+          <div style={{ ...capValueStyle(raw != null && raw !== '' ? accent : 'var(--text-muted)'), overflowWrap: 'anywhere' }}>
+            {raw != null && raw !== '' ? String(raw) : '—'}
+          </div>
+          <TextCommand label={cap.label} onSend={text => cmd(cap.key, text)} />
+        </div>
+      );
+    }
+    // Composite -> its fields, each commandable one with its own control; a command carries
+    // only the field being changed.
+    if (cap.valueKind === 'Composite') {
+      return (
+        <div key={cap.key} style={capCardStyle}>
+          <Indicator color={accent} />
+          <div style={capLabelStyle}>{cap.label}</div>
+          <CompositeFields cap={cap} value={raw} accent={accent} onCommand={fields => cmd(cap.key, fields)} />
         </div>
       );
     }
@@ -845,13 +1077,22 @@ function renderCapabilityCard(
     case 'light': {
       const lightState = state['light'] as Record<string, unknown> | undefined;
       const isOn = lightState?.on === true;
+      // Which controls exist comes from the fields the light declares as commandable, not from
+      // what happens to be in its state. Light commands are objects of the fields being changed.
+      const lightField = (key: string) => cap.fields?.find(f => f.key === key && f.commandable);
+      // The platform always fills a light's fields; without any, assume what every light accepts.
+      const undeclared = cap.commandable && !cap.fields;
+      const hasOnOff = undeclared || !!lightField('on');
+      const hasBrightness = undeclared || !!lightField('brightness');
+      const colorTempField = lightField('color_temp');
+      const hasColorTemp = !!colorTempField;
+      const hasColor = !!lightField('color_h') && !!lightField('color_s');
       const brightness = typeof lightState?.brightness === 'number' ? (lightState.brightness as number) : 0;
-      const hasBrightness = lightState?.brightness !== undefined;
-      const colorTemp = typeof lightState?.color_temp === 'number' ? (lightState.color_temp as number) : 0;
-      const hasColorTemp = lightState?.color_temp !== undefined;
+      const colorTempMin = colorTempField?.min ?? 153;
+      const colorTempMax = colorTempField?.max ?? 500;
+      const colorTemp = typeof lightState?.color_temp === 'number' ? (lightState.color_temp as number) : colorTempMin;
       const colorH = typeof lightState?.color_h === 'number' ? (lightState.color_h as number) : 0;
       const colorS = typeof lightState?.color_s === 'number' ? (lightState.color_s as number) : 0;
-      const hasColor = lightState?.color_x !== undefined || lightState?.color_h !== undefined;
       const colorMode = lightState?.color_mode as string | undefined;
 
       // Loxone RGBW/tunable-white lights expose flat sibling capabilities alongside the
@@ -874,7 +1115,7 @@ function renderCapabilityCard(
           <Indicator color={accent} />
           <div style={capLabelStyle}><CapabilityIcon capability="light" size={13} />Light</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
-            <ToggleSwitch checked={isOn} onChange={v => cmd('light', v)} />
+            {hasOnOff && <ToggleSwitch checked={isOn} onChange={v => cmd('light', { on: v })} />}
             <span style={{ fontSize: 14, fontWeight: 500, color: isOn ? 'var(--accent-primary)' : 'var(--text-muted)' }}>
               {isOn ? (hasBrightness ? `${Math.round(brightness)}%` : 'On') : 'Off'}
             </span>
@@ -882,7 +1123,7 @@ function renderCapabilityCard(
           {hasBrightness && (
             <div style={{ marginTop: 14 }}>
               <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 6 }}>Brightness</div>
-              <SliderControl value={brightness} className="slider-dimmer" accentColor="var(--accent-primary)" onCommit={v => cmd('light', v)} />
+              <SliderControl value={brightness} className="slider-dimmer" accentColor="var(--accent-primary)" onCommit={v => cmd('light', { brightness: v })} />
             </div>
           )}
           <div style={{ display: 'flex', gap: 20, marginTop: 16, flexWrap: 'wrap' }}>
@@ -892,7 +1133,7 @@ function renderCapabilityCard(
                 <ColorWheel
                   hue={colorH}
                   saturation={colorS}
-                  onCommit={(h, s) => cmd('light', JSON.stringify({ color: { hue: h, saturation: s } }))}
+                  onCommit={(h, s) => cmd('light', { color_h: h, color_s: s })}
                 />
               </div>
             )}
@@ -901,7 +1142,9 @@ function renderCapabilityCard(
                 <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: colorMode === 'color_temp' ? 'var(--accent-primary)' : 'var(--text-muted)', marginBottom: 8 }}>Color Temperature</div>
                 <ColorTempSlider
                   value={colorTemp}
-                  onCommit={v => cmd('light', JSON.stringify({ color_temp: v }))}
+                  min={colorTempMin}
+                  max={colorTempMax}
+                  onCommit={v => cmd('light', { color_temp: v })}
                 />
               </div>
             )}
@@ -1246,7 +1489,9 @@ function renderCapabilityCard(
               style={{ marginTop: 12, fontSize: 12, padding: '8px 16px' }}
               onClick={async () => {
                 setUpdateSent?.(true);
-                await cmd('update', 'update');
+                // `update` is a composite: installing is commanded through its `state` field.
+                const accepted = await cmd('update', { state: 'update' });
+                if (!accepted) setUpdateSent?.(false);
               }}
             >
               Install Update
@@ -1269,6 +1514,17 @@ function renderCapabilityCard(
     }
     default: {
       const val = state[cap.key];
+      // A composite (or anything that reports an object) reads field by field, each with its
+      // own label and unit, instead of a raw object.
+      if (cap.valueKind === 'Composite' || (val != null && typeof val === 'object')) {
+        return (
+          <div key={cap.key} style={capCardStyle}>
+            <Indicator color={accent} />
+            <div style={capLabelStyle}>{cap.label}</div>
+            <CompositeFields cap={cap} value={val} accent={accent} />
+          </div>
+        );
+      }
       return (
         <div key={cap.key} style={capCardStyle}>
           <Indicator color={accent} />

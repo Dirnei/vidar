@@ -44,6 +44,13 @@ public sealed class PluginActorBaseTests : TestKit
                     new Dictionary<string, string> { ["model"] = "test" });
             });
 
+            Receive<DoDiscoverWithClass>(msg =>
+            {
+                Discover(Guid.NewGuid(), "native-2",
+                    [new CapabilityDescriptor { Key = "switch", Label = "Switch", Unit = UnitType.OnOff, Commandable = true }],
+                    new Dictionary<string, string>(), msg.DeviceClass);
+            });
+
             Receive<DoReport>(msg =>
             {
                 ReportState(msg.DeviceId, "switch", true);
@@ -72,6 +79,7 @@ public sealed class PluginActorBaseTests : TestKit
             Akka.Actor.Props.Create(() => new TestPlugin());
 
         public sealed record DoDiscover;
+        public sealed record DoDiscoverWithClass(string DeviceClass);
         public sealed record DoReport(Guid DeviceId);
         public sealed record DoPublishStatus(string Status, int DeviceCount, string? Error = null);
         public sealed record DoReportUnhealthy(string Reason);
@@ -212,6 +220,43 @@ public sealed class PluginActorBaseTests : TestKit
         plugin.Tell(new TestPlugin.DoReport(deviceId));
         var update = shardProxy.ExpectMsg<DeviceStateUpdate>();
         Assert.Equal(deviceId, update.DeviceId);
+    }
+
+    private TestProbe SubscribeToDeviceDiscovered()
+    {
+        var probe = CreateTestProbe();
+        var mediator = DistributedPubSub.Get(Sys).Mediator;
+        mediator.Tell(new Subscribe("device-discovered", probe), probe);
+        probe.ExpectMsg<SubscribeAck>();
+        return probe;
+    }
+
+    [Fact]
+    public void Discover_WithDeviceClass_PublishesTheClass()
+    {
+        RegisterProbes(CreateTestProbe(), CreateTestProbe());
+        var discovered = SubscribeToDeviceDiscovered();
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new TestPlugin.DoDiscoverWithClass(DeviceClasses.Tv));
+
+        var msg = discovered.ExpectMsg<DeviceDiscovered>();
+        Assert.Equal("native-2", msg.NativeId);
+        Assert.Equal(DeviceClasses.Tv, msg.DeviceClass);
+    }
+
+    [Fact]
+    public void Discover_WithoutDeviceClass_PublishesNull()
+    {
+        RegisterProbes(CreateTestProbe(), CreateTestProbe());
+        var discovered = SubscribeToDeviceDiscovered();
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new TestPlugin.DoDiscover());
+
+        var msg = discovered.ExpectMsg<DeviceDiscovered>();
+        Assert.Equal("native-1", msg.NativeId);
+        Assert.Null(msg.DeviceClass);
     }
 
     private TestProbe SubscribeToApplicationStatus()

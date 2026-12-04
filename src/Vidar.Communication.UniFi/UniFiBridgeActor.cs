@@ -317,7 +317,7 @@ public sealed class UniFiBridgeActor : PluginActorBase
                 _devicesByMac[mac] = (id, device);
                 Log.Info("Discovered UniFi device: {Name} ({Mac})", device.Name ?? mac, mac);
 
-                Discover(id, mac, capabilities, metadata);
+                Discover(id, mac, capabilities, metadata, UniFiCapabilityModel.NetworkDeviceClass(metadata));
             }
             else
             {
@@ -325,7 +325,7 @@ public sealed class UniFiBridgeActor : PluginActorBase
                 _devicesByMac[mac] = (existingId, device);
 
                 // Publish re-discovery to keep Host in sync
-                Discover(existingId, mac, capabilities, metadata);
+                Discover(existingId, mac, capabilities, metadata, UniFiCapabilityModel.NetworkDeviceClass(metadata));
             }
 
             // Send state for configured devices
@@ -397,14 +397,14 @@ public sealed class UniFiBridgeActor : PluginActorBase
                 _clientsById[clientId] = (id, client);
                 Log.Info("Discovered UniFi client: {Name} ({Id})", client.Name ?? client.MacAddress ?? clientId, clientId);
 
-                Discover(id, nativeId, capabilities, metadata);
+                Discover(id, nativeId, capabilities, metadata, UniFiCapabilityModel.ClientClass);
             }
             else
             {
                 var (existingId, _) = _clientsById[clientId];
                 _clientsById[clientId] = (existingId, client);
 
-                Discover(existingId, nativeId, capabilities, metadata);
+                Discover(existingId, nativeId, capabilities, metadata, UniFiCapabilityModel.ClientClass);
             }
 
             // Send state update only if configured
@@ -447,12 +447,7 @@ public sealed class UniFiBridgeActor : PluginActorBase
             if (string.IsNullOrEmpty(mac)) continue;
 
             var nativeId = $"protect-{mac}";
-            var capabilities = new List<CapabilityDescriptor>
-            {
-                new() { Key = "camera", Label = "Camera", Unit = UnitType.Url },
-                new() { Key = "cameraModel", Label = "Model", Unit = UnitType.Text },
-                new() { Key = "cameraState", Label = "State", Unit = UnitType.Text },
-            };
+            var capabilities = UniFiCapabilityModel.CameraCapabilities();
             var metadata = BuildCameraMetadata(camera);
 
             bool isNew = !_camerasByMac.ContainsKey(mac);
@@ -470,7 +465,7 @@ public sealed class UniFiBridgeActor : PluginActorBase
             }
 
             var (deviceId, _) = _camerasByMac[mac];
-            Discover(deviceId, nativeId, capabilities, metadata);
+            Discover(deviceId, nativeId, capabilities, metadata, UniFiCapabilityModel.CameraClass);
 
             if (_configuredDevices.TryGetValue(nativeId, out var configuredId))
             {

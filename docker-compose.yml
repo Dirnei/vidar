@@ -29,6 +29,9 @@ services:
       - VIDAR_MONGO_DATABASE=vidar
       - DREO2MQTT_URL=http://dreo2mqtt:8896
       - LOXONE2MQTT_URL=http://loxone2mqtt:8897
+      # Command validation: enforce (default) rejects a command that does not match its
+      # capability with 400; warn logs the violation and forwards the command unchanged.
+      # - VIDAR_COMMAND_VALIDATION=warn
 
   vidar-comm-shelly:
     build:

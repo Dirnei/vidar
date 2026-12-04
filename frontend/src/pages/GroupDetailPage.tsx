@@ -502,7 +502,7 @@ function renderCapabilityCard(
           <Indicator color={accent} />
           <div style={capLabelStyle}><CapabilityIcon capability="light" size={13} />Light</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
-            <ToggleSwitch checked={isOn} onChange={v => cmd('light', v)} />
+            <ToggleSwitch checked={isOn} onChange={v => cmd('light', { on: v })} />
             <span style={{ fontSize: 14, fontWeight: 500, color: isOn ? 'var(--accent-primary)' : 'var(--text-muted)' }}>
               {isOn ? (hasBrightness ? `${Math.round(brightness)}%` : 'On') : 'Off'}
             </span>
@@ -510,7 +510,7 @@ function renderCapabilityCard(
           {hasBrightness && (
             <div style={{ marginTop: 14 }}>
               <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 6 }}>Brightness</div>
-              <SliderControl value={brightness} className="slider-dimmer" accentColor="var(--accent-primary)" onCommit={v => cmd('light', v)} />
+              <SliderControl value={brightness} className="slider-dimmer" accentColor="var(--accent-primary)" onCommit={v => cmd('light', { brightness: v })} />
             </div>
           )}
         </div>

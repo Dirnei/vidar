@@ -36,7 +36,8 @@ public sealed class DiscoveredDevicesController : ControllerBase
         var response = discovered
             .Where(d => !configuredNativeIds.Contains(d.NativeId))
             .Select(d => new DiscoveredDeviceResponse(
-                d.Id, d.CommunicationType, d.NativeId, d.Capabilities, d.Metadata, d.DiscoveredAt))
+                d.Id, d.CommunicationType, d.NativeId, d.Capabilities, d.Metadata, d.DiscoveredAt,
+                DeviceClassResolver.Resolve(d)))
             .ToList();
         return Ok(response);
     }
@@ -79,7 +80,8 @@ public sealed class DiscoveredDevicesController : ControllerBase
             CommunicationType = discovered.CommunicationType,
             NativeId = discovered.NativeId,
             Capabilities = discovered.Capabilities,
-            Settings = settings
+            Settings = settings,
+            DeviceClass = DeviceClassResolver.Resolve(discovered)
         };
 
         await _deviceRepo.CreateAsync(device);
@@ -102,6 +104,6 @@ public sealed class DiscoveredDevicesController : ControllerBase
         return Created($"/api/devices/{device.Id}", new DeviceResponse(
             device.Id, device.Name, device.RoomId, null,
             device.CommunicationType, device.Capabilities, null, true, device.Settings,
-            null, null));
+            null, null, DeviceClass: DeviceClassResolver.Resolve(device)));
     }
 }

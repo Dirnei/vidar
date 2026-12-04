@@ -1,4 +1,5 @@
 using Vidar.Communication.Dreo;
+using Vidar.Core.Capabilities;
 using Xunit;
 
 namespace Vidar.Communication.Dreo.Tests;
@@ -46,5 +47,47 @@ public class DreoModelRegistryTests
         Assert.Equal(4, mode.Options!.Count);
         Assert.Equal("Natural", mode.Options.Single(o => o.Value == 2).Label);
         Assert.Equal("Reverse", mode.Options.Single(o => o.Value == 4).Label);
+    }
+
+    [Fact]
+    public void Descriptors_DeclareFanTypes_AndTheFanClass()
+    {
+        var caps = DreoModelRegistry.BuildDescriptors("DR-HCF001S").ToDictionary(c => c.Key);
+
+        Assert.Equal(CapabilityTypes.Fan, caps["fan"].Type);
+        Assert.Equal(CapabilityTypes.FanSpeed, caps["fan_speed"].Type);
+        Assert.Equal(CapabilityTypes.FanMode, caps["mode"].Type);
+        Assert.Equal(4, caps["mode"].Options!.Count);
+        Assert.Equal(CapabilityTypes.LightColorTemperature, caps["light_color_temp"].Type);
+        Assert.Equal(DeviceClasses.Fan, DreoModelRegistry.DeviceClass);
+    }
+
+    [Fact]
+    public void Descriptors_Light_IsACompositeWithOnAndBrightness()
+    {
+        var light = DreoModelRegistry.BuildDescriptors("DR-HCF001S").Single(c => c.Key == "light");
+
+        Assert.Equal(CapabilityTypes.Light, light.Type);
+        Assert.Equal(ValueKind.Composite, light.Kind);
+        Assert.Equal(new[] { "on", "brightness" }, light.Fields!.Select(f => f.Key));
+        Assert.All(light.Fields!, f => Assert.True(f.Commandable));
+        Assert.Equal(1, light.Fields![1].Min);
+        Assert.Equal(100, light.Fields![1].Max);
+        // List<T>, not a compiler-generated collection: it crosses the cluster with type names.
+        Assert.IsType<List<CapabilityField>>(light.Fields);
+    }
+
+    [Fact]
+    public void Descriptors_AcceptWhatTheUiSends()
+    {
+        var caps = CapabilityUpgrade.UpgradeAll(DreoModelRegistry.BuildDescriptors("DR-HCF001S"));
+
+        Assert.True(CommandValidator.Check(caps, "fan", true).Ok);
+        Assert.True(CommandValidator.Check(caps, "fan_speed", 12d).Ok);
+        Assert.True(CommandValidator.Check(caps, "mode", 4d).Ok);
+        Assert.False(CommandValidator.Check(caps, "mode", 5d).Ok);
+        Assert.True(CommandValidator.Check(caps, "light", new Dictionary<string, object> { ["on"] = true }).Ok);
+        Assert.True(CommandValidator.Check(caps, "light", new Dictionary<string, object> { ["brightness"] = 40d }).Ok);
+        Assert.True(CommandValidator.Check(caps, "light_color_temp", 50d).Ok);
     }
 }
