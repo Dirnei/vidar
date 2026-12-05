@@ -35,7 +35,7 @@ public sealed class SamsungBridgeActor : PluginActorBase
             new("host", "Host / IP", Placeholder: "192.168.1.60",
                 Help: "The TV's network address. Change it when the TV got a new IP."),
             new("extraApps", "Extra apps", Placeholder: "Name=appId, Name=appId",
-                Help: "Apps to offer besides the built-in ones, as Name=appId pairs separated by commas. Only apps the TV actually has are shown."),
+                Help: "Apps to offer besides the ones the TV lists itself, as Name=appId pairs separated by commas."),
         });
 
     // The device card this plugin delivers itself (ui/card.tsx, built to ui/dist/card.js and
@@ -164,19 +164,76 @@ public sealed class SamsungBridgeActor : PluginActorBase
             $"Connecting to the TV at {host}. Accept the Allow prompt on the TV with the remote; it will appear in the discovered list once paired."));
     }
 
-    // A device's resources (a Frame's pictures) are served by its own actor, which answers the
-    // asker directly.
+    public const string AppLayoutResource = "apps/layout";
+
+    // A device's resources (its apps, a Frame's pictures) are served by its own actor, which
+    // answers the asker directly. The one exception is storing how the owner arranged the apps:
+    // that is kept as a setting of this plugin, and only the bridge can store those.
     protected override void OnDeviceResource(DeviceResourceRequest request)
     {
+        if (request.Path.Trim('/') == AppLayoutResource)
+        {
+            if (string.Equals(request.Method, "POST", StringComparison.OrdinalIgnoreCase)) StoreAppLayout(request);
+            else Sender.Tell(DeviceResourceResult.Error(405, "The arrangement is read with the apps and stored with POST"));
+            return;
+        }
         if (_children.TryGetValue(request.NativeId, out var child)) child.Forward(request);
         else Sender.Tell(DeviceResourceResult.Error(503, "The TV is not connected"));
     }
 
-    protected override void OnPluginRegistered(bool enabled, Dictionary<string, string> settings,
-        List<RegisterDeviceForPolling> registrations) => PublishStatus("running", _children.Count);
+    // Stored as one of the plugin's own settings, one key per TV: the host merges it into the
+    // stored config (UpdatePluginSettings) and nothing re-registers the device, so the TV's actor
+    // keeps running. The actor is told right away; the host's answer (OnConfigChanged) repeats it.
+    private void StoreAppLayout(DeviceResourceRequest request)
+    {
+        if (!_registered.ContainsKey(request.NativeId))
+        {
+            Sender.Tell(DeviceResourceResult.Error(404, "This TV is not set up"));
+            return;
+        }
+        var layout = request.Body is { Length: > 0 and <= SamsungAppLayout.MaxBytes }
+            ? SamsungAppLayout.Parse(System.Text.Encoding.UTF8.GetString(request.Body))
+            : null;
+        if (layout is null)
+        {
+            Sender.Tell(DeviceResourceResult.Error(400,
+                $"Expected {{\"order\":[app ids],\"hidden\":[app ids]}} with at most {SamsungAppLayout.MaxIds} ids each"));
+            return;
+        }
 
-    protected override void OnConfigChanged(bool enabled, Dictionary<string, string> settings) =>
+        var key = SamsungAppLayout.SettingsKey(request.NativeId);
+        if (layout.IsEmpty) SaveSettings(new Dictionary<string, string>(), new List<string> { key });
+        else SaveSettings(new Dictionary<string, string> { [key] = layout.ToJson() });
+        if (_children.TryGetValue(request.NativeId, out var child))
+            child.Tell(new SamsungAppLibraryActor.LayoutChanged(layout));
+        Sender.Tell(new DeviceResourceResult(204));
+    }
+
+    // What is stored for a TV; a value that does not parse (edited by hand) counts as none.
+    private static SamsungAppLayout StoredAppLayout(IReadOnlyDictionary<string, string> settings, string nativeId) =>
+        settings.TryGetValue(SamsungAppLayout.SettingsKey(nativeId), out var json)
+            ? SamsungAppLayout.Parse(json) ?? SamsungAppLayout.Empty
+            : SamsungAppLayout.Empty;
+
+    private void TellAppLayouts(IReadOnlyDictionary<string, string> settings)
+    {
+        foreach (var (nativeId, child) in _children)
+            child.Tell(new SamsungAppLibraryActor.LayoutChanged(StoredAppLayout(settings, nativeId)));
+    }
+
+    protected override void OnPluginRegistered(bool enabled, Dictionary<string, string> settings,
+        List<RegisterDeviceForPolling> registrations)
+    {
+        // The TVs' actors were started just before the settings arrived.
+        TellAppLayouts(settings);
+        PublishStatus("running", _children.Count);
+    }
+
+    protected override void OnConfigChanged(bool enabled, Dictionary<string, string> settings)
+    {
+        TellAppLayouts(settings);
         PublishStatus(enabled ? "running" : "stopped", _children.Count);
+    }
 
     protected override void OnDeviceRegistered(Guid deviceId, string nativeId, RegisterDeviceForPolling registration)
     {
@@ -222,6 +279,7 @@ public sealed class SamsungBridgeActor : PluginActorBase
         var child = Context.ActorOf(SamsungTvDeviceActor.Props(cfg, deviceId), $"samsung-device-{Sanitize(id)}");
         _children[id] = child;
         _childIds[child] = id;
+        child.Tell(new SamsungAppLibraryActor.LayoutChanged(StoredAppLayout(Settings, id)));
     }
 
     // Akka actor names can't contain some characters a TV device.id might include.

@@ -5,8 +5,9 @@ namespace Vidar.Communication.Samsung;
 // The Samsung remote-control socket is a virtual remote: it takes key presses and reports nothing.
 // Readable state therefore comes from elsewhere - power from REST /api/v2/, art mode from the
 // art-app channel, volume/mute from UPnP RenderingControl. Everything else is command-only.
-// The set is otherwise fixed: app_launch's dropdown Options come from the TV's installed-app list
-// (or the curated fallback), and art_mode exists only on a Frame.
+// The set is otherwise fixed: app_launch's Options are the built-in and extra apps the TV has
+// (the TV's full list is a device resource, launched through app_launch_id), and art_mode exists
+// only on a Frame.
 public static class SamsungCapabilities
 {
     public const string DeviceClass = DeviceClasses.Tv;
@@ -17,6 +18,11 @@ public static class SamsungCapabilities
     // The picture a Frame shows: state is the picture's id on the TV, a command with an id shows
     // that picture. The pictures themselves are device resources (SamsungArtLibraryActor).
     public const string ArtPictureType = "media.art_picture";
+
+    // Launch by the TV's own app id (text). The TV's installed-app list has no stable numbers, so
+    // it cannot be options of app_launch; the list itself is a device resource (SamsungAppLibraryActor).
+    public const string AppLaunchIdCapability = "app_launch_id";
+    public const string AppIdType = "media.app_id";
 
     /// <param name="frameTv">Only The Frame has an art mode; on any other model the toggle would
     /// be dead, so it is left out entirely rather than shipped inert.</param>
@@ -86,6 +92,12 @@ public static class SamsungCapabilities
                 Options = apps.Select(a => new CapabilityOption(a.Index, a.Name)).ToList(),
             });
         }
+
+        caps.Add(new CapabilityDescriptor
+        {
+            Key = AppLaunchIdCapability, Label = "Launch App by Id", Unit = UnitType.Text,
+            Commandable = true, Type = AppIdType, Kind = ValueKind.String,
+        });
 
         return caps;
     }

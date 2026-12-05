@@ -20,7 +20,7 @@ interface Props {
 }
 
 const styles = `
-.stv-card { position: relative; background: var(--bg-elevated); border: 1px solid var(--border-default);
+.stv-card { container: stv / inline-size; position: relative; background: var(--bg-elevated); border: 1px solid var(--border-default);
   border-radius: var(--radius-md); padding: 20px 22px; box-shadow: var(--shadow-card); }
 .stv-rule { height: 1px; background: var(--border-subtle); margin: 20px 0; }
 .stv-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em;
@@ -91,12 +91,71 @@ const styles = `
 .stv-pic-add:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 .stv-pic-add:disabled { opacity: 0.6; }
 
-/* App chips */
-.stv-apps { display: flex; flex-wrap: wrap; gap: 8px; }
-.stv-app { padding: 8px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border-default);
-  background: var(--bg-hover); color: var(--text-secondary); font-family: var(--font-heading);
-  font-size: 13px; font-weight: 500; transition: color 0.15s, border-color 0.15s, background 0.15s; }
-.stv-app:hover { color: var(--accent-primary); border-color: var(--accent-primary); background: var(--accent-primary-dim); }
+/* Apps: the TV's own launcher row, wrapped. Each tile is the app's icon as the TV draws it - a
+   rounded square, full bleed - with the TV's name for it underneath. Rows have a fixed height so
+   the grid can be cut after three of them: the remote below must stay within reach on a phone. */
+.stv-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px 4px;
+  grid-auto-rows: 100px; overflow: hidden; }
+.stv-apps[data-cut="true"] { max-height: 312px; }
+.stv-app { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 2px 0;
+  border: 0; background: transparent; border-radius: var(--radius-sm); min-width: 0;
+  color: var(--text-secondary); font-family: var(--font-body); font-size: 11px; line-height: 14px; }
+.stv-app-icon { width: 56px; height: 56px; flex: none; border-radius: 14px; overflow: hidden;
+  display: grid; place-items: center; background: var(--bg-hover); border: 1px solid var(--border-default);
+  font-family: var(--font-heading); font-size: 22px; font-weight: 600; color: var(--text-muted);
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s; }
+.stv-app-icon img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.stv-app-name { max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; text-align: center; overflow-wrap: anywhere; }
+.stv-app:hover, .stv-app[data-flash="true"] { color: var(--text-primary); }
+.stv-app:hover .stv-app-icon, .stv-app[data-flash="true"] .stv-app-icon { border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-primary-dim); }
+.stv-app[data-flash="true"] .stv-app-icon { transform: scale(0.94); }
+.stv-app:focus-visible { outline: none; }
+.stv-app:focus-visible .stv-app-icon { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.stv-app[data-quiet="true"] { opacity: 0.55; }
+.stv-apps-head { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap;
+  margin-bottom: 10px; }
+.stv-apps-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.stv-apps-acts .stv-key { padding: 4px 10px; }
+.stv-apps-acts .stv-key[aria-pressed="true"] { color: var(--accent-primary); border-color: var(--accent-primary);
+  background: var(--accent-primary-dim); }
+
+/* Arranging: every app is on show, the icon becomes the handle and each tile gets its three
+   tools - earlier, hide, later. The arrows are the whole feature for keyboard and screen reader;
+   dragging is the shortcut. While a tile is dragged nothing else moves: a bar marks where it lands. */
+/* overflow: a dragged tile leaves the grid on its way; clipped, it would vanish under the pointer. */
+.stv-apps[data-edit="true"] { grid-auto-rows: 130px; overflow: visible; max-height: none; }
+.stv-apps[data-edit="true"] .stv-app { position: relative; cursor: default; }
+.stv-apps[data-edit="true"] .stv-app:hover .stv-app-icon { border-color: var(--border-default); box-shadow: none; }
+.stv-apps[data-edit="true"] .stv-app-icon { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.stv-app[data-off="true"] .stv-app-icon, .stv-app[data-off="true"] .stv-app-name { opacity: 0.35; }
+.stv-app[data-dragging="true"] { z-index: 2; }
+.stv-app[data-dragging="true"] .stv-app-icon { cursor: grabbing; border-color: var(--accent-primary);
+  box-shadow: 0 6px 18px rgba(0,0,0,0.45); transition: none; }
+.stv-app[data-drop]::before { content: ''; position: absolute; top: 6px; height: 56px; width: 3px; border-radius: 2px;
+  background: var(--accent-primary); }
+.stv-app[data-drop="before"]::before { left: -3px; }
+.stv-app[data-drop="after"]::before { right: -3px; }
+.stv-app-tools { display: flex; gap: 2px; margin-top: auto; padding-bottom: 4px; }
+.stv-app-tool { width: 22px; height: 22px; padding: 0; border-radius: 6px; display: grid; place-items: center;
+  border: 1px solid var(--border-subtle); background: transparent; color: var(--text-secondary);
+  transition: color 0.15s, border-color 0.15s, background 0.15s; }
+.stv-app-tool:hover:not(:disabled), .stv-app-tool[aria-pressed="true"] { color: var(--accent-primary);
+  border-color: var(--accent-primary); background: var(--accent-primary-dim); }
+.stv-app-tool:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
+.stv-app-tool:disabled { opacity: 0.3; }
+
+/* Remote and apps share a row once the card is wide enough for both: the remote keeps its natural
+   width on the left, the apps take what used to be empty beside it. Narrower, the apps follow
+   directly under the controls. Measured on the card, not the window: the page has a sidebar. */
+.stv-side { display: flex; flex-direction: column; min-width: 0; }
+.stv-side-body { flex: 1; min-width: 0; }
+@container stv (min-width: 800px) {
+  .stv-main[data-side="true"] { display: grid; grid-template-columns: 444px minmax(0, 1fr); align-items: stretch; }
+  .stv-main[data-side="true"] .stv-side-body { border-left: 1px solid var(--border-subtle); padding-left: 24px; }
+  .stv-main[data-side="true"] .stv-foot { justify-content: center; }
+}
 
 /* The remote proper */
 .stv-remote { display: flex; align-items: center; justify-content: center; gap: clamp(18px, 5vw, 44px);
@@ -388,6 +447,299 @@ function ArtPictures({ deviceId, shown, onShow, dim }: {
   );
 }
 
+// ── Apps ───────────────────────────────────────────────────────────────────
+// The apps installed on the TV, read from the TV by this plugin and served as resources of the
+// device (apps, apps/icons/{id}); launching one is the capability app_launch_id. The icons are
+// the TV's own and only ever come from it. The owner's arrangement (order, hidden apps) is kept
+// by the plugin per TV: it arrives applied in `apps` and is stored with POST apps/layout.
+
+interface TvApp {
+  id: string; name: string; option: number | null; icon: string | null;
+  hidden: boolean;       // the TV cannot launch it from here
+  userHidden?: boolean;  // the owner does not want to see it
+}
+interface TvApps { source: 'tv' | 'probe' | 'builtin'; refreshing: boolean; apps: TvApp[] }
+
+const IconEye = ({ off }: { off: boolean }) => (
+  <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" />
+    {off && <path d="M4 4l16 16" />}
+  </svg>
+);
+
+const appKey = (app: TvApp) => app.id || `option-${app.option}`;
+
+function AppGrid({ deviceId, fallback, online, flash, onLaunch, dim }: {
+  deviceId: string;
+  fallback: Array<{ value: number; label: string }>;  // app_launch options: what a worker without the list offers
+  online: boolean;
+  flash: string | null;
+  onLaunch: (app: TvApp) => void;
+  dim: boolean;
+}) {
+  const [listed, setListed] = React.useState<TvApps | null>(null);
+  const [items, setItems] = React.useState<TvApp[] | null>(null);  // the list as arranged here
+  const [all, setAll] = React.useState(false);
+  const [editing, setEditing] = React.useState(false);
+  const [saveError, setSaveError] = React.useState(false);
+  const [cuts, setCuts] = React.useState(false);       // three rows do not hold every app
+  const [broken, setBroken] = React.useState<Set<string>>(() => new Set());
+  const [drag, setDrag] = React.useState<{ key: string; dx: number; dy: number; over: string | null } | null>(null);
+  const grid = React.useRef<HTMLDivElement | null>(null);
+  const editingRef = React.useRef(false);
+  editingRef.current = editing;
+  const press = React.useRef<{ key: string; x: number; y: number; id: number } | null>(null);
+  const refocus = React.useRef<string | null>(null);   // selector of the tool to focus after a move
+  const pending = React.useRef<{ timer: number; body: string } | null>(null);
+
+  // Read when the page opens and when the TV comes back. A TV that was just asked for its list
+  // answers within seconds, so `refreshing` is followed a few times. Never while arranging:
+  // what is on screen then is newer than what the plugin has.
+  React.useEffect(() => {
+    let alive = true;
+    let timer: number | undefined;
+    const load = async (triesLeft: number) => {
+      try {
+        const res = await fetch(resourceUrl(deviceId, 'apps'));
+        if (!res.ok || !alive) return;
+        const data = await res.json() as TvApps;
+        if (!alive) return;
+        if (!editingRef.current) { setListed(data); setItems(data.apps); }
+        if (data.refreshing && triesLeft > 0) timer = window.setTimeout(() => void load(triesLeft - 1), 2500);
+      } catch { /* the options the device declares stay on show */ }
+    };
+    void load(5);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [deviceId, online]);
+
+  // Storing waits a moment so a run of arrow presses is one request; leaving sends it at once.
+  const send = React.useCallback((body: string) => {
+    fetch(resourceUrl(deviceId, 'apps/layout'),
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true })
+      .then(res => setSaveError(!res.ok), () => setSaveError(true));
+  }, [deviceId]);
+  const flush = React.useCallback(() => {
+    const waiting = pending.current;
+    if (!waiting) return;
+    window.clearTimeout(waiting.timer);
+    pending.current = null;
+    send(waiting.body);
+  }, [send]);
+  React.useEffect(() => flush, [flush]);
+
+  const arrange = (next: TvApp[]) => {
+    setItems(next);
+    const body = JSON.stringify({
+      order: next.filter(a => a.id).map(a => a.id),
+      hidden: next.filter(a => a.id && a.userHidden).map(a => a.id),
+    });
+    if (pending.current) window.clearTimeout(pending.current.timer);
+    pending.current = { body, timer: window.setTimeout(flush, 600) };
+  };
+
+  const apps: TvApp[] = React.useMemo(() => items
+    ?? fallback.map(o => ({ id: '', name: o.label, option: o.value, hidden: false, icon: null })),
+    [items, fallback]);
+  const wanted = apps.filter(a => !a.hidden && !a.userHidden);
+  const shown = editing || all ? apps : wanted;
+
+  const moveTo = (key: string, index: number) => {
+    const from = apps.findIndex(a => appKey(a) === key);
+    if (from < 0 || index < 0 || index >= apps.length || index === from) return;
+    const next = apps.slice();
+    const [app] = next.splice(from, 1);
+    next.splice(index, 0, app);
+    arrange(next);
+  };
+  const step = (key: string, by: -1 | 1) => {
+    refocus.current = `[data-app="${CSS.escape(key)}"] [data-tool="${by < 0 ? 'earlier' : 'later'}"]`;
+    moveTo(key, apps.findIndex(a => appKey(a) === key) + by);
+  };
+  const toggleHidden = (key: string) =>
+    arrange(apps.map(a => appKey(a) === key ? { ...a, userHidden: !a.userHidden } : a));
+
+  // A moved tile is another DOM position; the arrow that was pressed keeps the focus, or its
+  // counterpart when the tile reached an end and that arrow is now disabled.
+  React.useLayoutEffect(() => {
+    const selector = refocus.current;
+    if (!selector) return;
+    refocus.current = null;
+    const tool = grid.current?.querySelector<HTMLButtonElement>(selector);
+    if (tool && !tool.disabled) tool.focus();
+    else tool?.parentElement?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  });
+
+  React.useLayoutEffect(() => {
+    const measure = () => {
+      const el = grid.current;
+      if (el && !all && !editing) setCuts(el.scrollHeight > el.clientHeight + 1);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [shown.length, all, editing]);
+
+  // Dragging, one code path for mouse, pen and finger. The tile under the pointer is looked up
+  // and marked; the list changes on release only.
+  //
+  // A drag must always end, whatever the browser does with the pointer: a trackpad gesture, a
+  // context menu or the window losing focus can take the pointer away without a pointerup ever
+  // reaching the tile. So the end is also taken from lostpointercapture, from the window, and
+  // from the page being hidden. The dragged tile stays hit-testable (no pointer-events: none on
+  // it): making the capturing element untargetable is what dropped the capture on WebKit and
+  // left the grid stuck until a reload.
+  const dragRef = React.useRef(drag);
+  dragRef.current = drag;
+  const endDrag = React.useCallback((commit: boolean) => {
+    const current = dragRef.current;
+    press.current = null;
+    dragRef.current = null;
+    setDrag(null);
+    if (commit && current?.over) commitMove.current(current.key, current.over);
+  }, []);
+  const commitMove = React.useRef<(key: string, over: string) => void>(() => {});
+  commitMove.current = (key, over) => moveTo(key, apps.findIndex(a => appKey(a) === over));
+
+  React.useEffect(() => {
+    const up = (e: PointerEvent) => { if (press.current && press.current.id === e.pointerId) endDrag(true); };
+    const abort = () => { if (press.current) endDrag(false); };
+    const hidden = () => { if (document.hidden) abort(); };
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', abort);
+    window.addEventListener('blur', abort);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', abort);
+      window.removeEventListener('blur', abort);
+      document.removeEventListener('visibilitychange', hidden);
+    };
+  }, [endDrag]);
+  // Leaving arrange mode with a drag in the air ends it too.
+  React.useEffect(() => { if (!editing && press.current) endDrag(false); }, [editing, endDrag]);
+
+  const dragHandlers = (key: string) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      if (e.button !== 0) return;
+      if (press.current) endDrag(false);              // a drag that never ended: start clean
+      press.current = { key, x: e.clientX, y: e.clientY, id: e.pointerId };
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* the window listeners still end it */ }
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
+      const p = press.current;
+      if (!p || p.id !== e.pointerId) return;
+      // The button was released somewhere the release never reached us.
+      if (e.pointerType === 'mouse' && e.buttons === 0) { endDrag(true); return; }
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      if (!dragRef.current && Math.hypot(dx, dy) < 6) return;
+      const under = document.elementsFromPoint(e.clientX, e.clientY)
+        .map(el => el.closest<HTMLElement>('[data-app]'))
+        .find(el => el && el.dataset.app !== key && grid.current?.contains(el));
+      const next = { key, dx, dy, over: under?.dataset.app ?? null };
+      dragRef.current = next;
+      setDrag(next);
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
+      if (press.current?.id === e.pointerId) endDrag(true);
+    },
+    onPointerCancel: () => endDrag(false),
+    // Fires after a normal pointerup too; by then the press is cleared and this does nothing.
+    onLostPointerCapture: () => { if (press.current) endDrag(false); },
+  });
+
+  if (apps.length === 0) return null;
+
+  const dragFrom = drag ? apps.findIndex(a => appKey(a) === drag.key) : -1;
+  const note = editing
+      ? (saveError ? 'The arrangement could not be stored' : 'Drag an icon, or use the arrows')
+    : !listed ? null
+    : listed.source === 'tv' ? `${wanted.length} on the TV`
+    : listed.refreshing ? 'Asking the TV…'
+    : 'The TV is not listing its apps right now';
+
+  return (
+    <div className={`stv-side${dim ? ' stv-dim' : ''}`}>
+      <div className="stv-rule" />
+      <div className="stv-side-body">
+        <div className="stv-apps-head">
+          <span className="stv-label">Apps</span>
+          <div className="stv-apps-acts">
+            {note && (
+              <span className="stv-pics-note" data-tone={editing && saveError ? 'error' : undefined}
+                role={editing && saveError ? 'alert' : undefined}>{note}</span>
+            )}
+            {!editing && (cuts || all || wanted.length < apps.length) && (
+              <button className="stv-key" aria-expanded={all} onClick={() => setAll(v => !v)}>
+                {all ? 'Show fewer' : `Show all ${apps.length}`}
+              </button>
+            )}
+            {items && (
+              <button className="stv-key" aria-pressed={editing}
+                onClick={() => { if (editing) flush(); setSaveError(false); setEditing(v => !v); }}>
+                {editing ? 'Done' : 'Arrange'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="stv-apps" ref={grid} data-cut={!all && !editing} data-edit={editing || undefined}>
+          {shown.map((app, index) => {
+            const key = appKey(app);
+            const src = app.icon === null || broken.has(key) ? null
+              : resourceUrl(deviceId, `apps/icons/${encodeURIComponent(app.id)}${app.icon ? `/${app.icon}` : ''}`);
+            const icon = src
+              ? <img src={src} alt="" loading="lazy" draggable={false}
+                  onError={() => setBroken(prev => new Set(prev).add(key))} />
+              : (app.name.trim()[0] ?? '?').toUpperCase();
+
+            if (!editing) {
+              const quiet = app.hidden || app.userHidden;
+              return (
+                <button key={key} className="stv-app" data-flash={flash === `app:${key}`}
+                  data-quiet={quiet || undefined}
+                  title={app.hidden ? `${app.name} (the TV may not start this one from here)` : app.name}
+                  aria-label={`Open ${app.name} on the TV`}
+                  onClick={() => onLaunch(app)}>
+                  <span className="stv-app-icon" aria-hidden="true">{icon}</span>
+                  <span className="stv-app-name">{app.name}</span>
+                </button>
+              );
+            }
+
+            const dragging = drag?.key === key;
+            return (
+              <div key={key} className="stv-app" data-app={key} role="group" aria-label={app.name}
+                data-off={app.userHidden || undefined}
+                data-dragging={dragging || undefined}
+                data-drop={drag?.over === key ? (index < dragFrom ? 'before' : 'after') : undefined}
+                style={dragging ? { transform: `translate(${drag.dx}px, ${drag.dy}px)` } : undefined}>
+                <span className="stv-app-icon" aria-hidden="true" title="Drag to move" {...dragHandlers(key)}>{icon}</span>
+                <span className="stv-app-name">{app.name}</span>
+                <span className="stv-app-tools">
+                  <button className="stv-app-tool" data-tool="earlier" disabled={index === 0}
+                    aria-label={`Move ${app.name} earlier`} title="Move earlier" onClick={() => step(key, -1)}>
+                    <IconChevron dir="left" size={13} />
+                  </button>
+                  <button className="stv-app-tool" data-tool="hide" aria-pressed={!!app.userHidden}
+                    aria-label={`Hide ${app.name}`} title={app.userHidden ? 'Hidden. Show it again' : 'Hide'}
+                    onClick={() => toggleHidden(key)}>
+                    <IconEye off={!!app.userHidden} />
+                  </button>
+                  <button className="stv-app-tool" data-tool="later" disabled={index === shown.length - 1}
+                    aria-label={`Move ${app.name} later`} title="Move later" onClick={() => step(key, 1)}>
+                    <IconChevron dir="right" size={13} />
+                  </button>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Key tables ─────────────────────────────────────────────────────────────
 // Capability key → what the button says. Rendered only when the TV actually reports the capability.
 
@@ -464,11 +816,22 @@ function SamsungTvCard({ device, state, cmd }: Props) {
   };
 
   const appCap = device.capabilities.find(c => c.key === 'app_launch');
+  const appOptions = React.useMemo(() => appCap?.options ?? [], [appCap]);
+  // By the TV's own id where the worker takes one; the numeric option otherwise (an older worker,
+  // or the list not read yet). A launch reports nothing back, so the tile lights like a key.
+  const launch = (app: TvApp) => {
+    lightUp(`app:${app.id || `option-${app.option}`}`);
+    if (app.id && has('app_launch_id')) cmd('app_launch_id', app.id);
+    else if (app.option !== null && has('app_launch')) cmd('app_launch', app.option);
+  };
   const hasRing = ['nav_up', 'nav_down', 'nav_left', 'nav_right'].some(has);
   const hasVolumeRocker = has('volume_up') || has('volume_down') || has('volume');
   const hasChannelRocker = has('channel_up') || has('channel_down');
   const navKeys = NAV_KEYS.filter(k => has(k.cap));
   const transport = TRANSPORT_KEYS.filter(k => has(k.cap));
+  // The apps sit beside the controls on a wide card and directly under them on a narrow one.
+  const hasApps = has('app_launch_id') || appOptions.length > 0;
+  const hasControls = hasRing || hasVolumeRocker || hasChannelRocker || navKeys.length > 0 || transport.length > 0;
 
   // What the panel is actually doing. On a Frame, power off means it is showing a picture, and
   // saying "Off" there would be a lie.
@@ -527,20 +890,8 @@ function SamsungTvCard({ device, state, cmd }: Props) {
         />
       )}
 
-      {appCap?.options && appCap.options.length > 0 && (
-        <div className={offline ? 'stv-dim' : undefined}>
-          <div className="stv-rule" />
-          <div className="stv-label" style={{ marginBottom: 10 }}>Apps</div>
-          <div className="stv-apps">
-            {appCap.options.map(opt => (
-              <button key={opt.value} className="stv-app" onClick={() => cmd('app_launch', opt.value)}>
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
+      <div className="stv-main" data-side={hasApps && hasControls}>
+      <div className="stv-controls">
       {(hasRing || hasVolumeRocker || hasChannelRocker) && (
         <div className={offline ? 'stv-dim' : undefined}>
           <div className="stv-rule" />
@@ -640,6 +991,13 @@ function SamsungTvCard({ device, state, cmd }: Props) {
           </div>
         </div>
       )}
+      </div>
+
+      {hasApps && (
+        <AppGrid deviceId={device.id} fallback={appOptions} online={!offline} flash={flash}
+          onLaunch={launch} dim={offline} />
+      )}
+      </div>
     </div>
   );
 }

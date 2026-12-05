@@ -20,7 +20,7 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
     private readonly IActorRef _mediator;
     private readonly SamsungConfig _cfg;
     private readonly Guid _deviceId;
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private readonly HttpClient _http;
     // app_launch option value -> the app id this TV answers to. Starts as the built-in list (one
     // id each) and is replaced by what the TV says it has once it has been asked (AppsProbed).
     // Option values are stable per app, so a page still showing the old list cannot launch the
@@ -38,6 +38,10 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
     // The pictures on a Frame (shown picture, list, thumbnails, upload, delete). It is handed the
     // art channel, every frame arriving on it and a tick per poll; see SamsungArtLibraryActor.
     private readonly IActorRef _artLibrary;
+    // The apps the TV lists and their icons, served as resources of the device. It is handed the
+    // remote-control channel, every frame arriving on it and the probe result; see
+    // SamsungAppLibraryActor. Launching stays here: it is a command.
+    private readonly IActorRef _appLibrary;
     private CancellationTokenSource? _artCts;
     private bool? _artModeOn;
     private int _artRequestId;
@@ -79,20 +83,24 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
     private sealed class WsClosed { public static readonly WsClosed Instance = new(); }
     private sealed record ArtConnected(SamsungRemoteClient Client);
     private sealed record ArtFrame(string Json);
+    private sealed record RemoteFrame(SamsungRemoteClient Client, string Json);
     private sealed record VolumeObserved(int? Level);
     private sealed record MuteObserved(bool? Muted);
     private sealed record AppsProbed(IReadOnlyList<(int Index, string Name, string AppId)>? Installed);
     private sealed record CommandFailed(string What, string Reason);
     private sealed record CommandRejected(string What, string Reason);
 
+    /// <param name="httpHandler">Test seam: stands in for the TV's REST interface.</param>
     public static Props Props(SamsungConfig cfg, Guid deviceId, TimeSpan? announceDelay = null,
-        ISamsungArtTransfer? artTransfer = null) =>
-        Akka.Actor.Props.Create(() => new SamsungTvDeviceActor(cfg, deviceId, announceDelay, artTransfer));
+        ISamsungArtTransfer? artTransfer = null, HttpMessageHandler? httpHandler = null) =>
+        Akka.Actor.Props.Create(() => new SamsungTvDeviceActor(cfg, deviceId, announceDelay, artTransfer, httpHandler));
 
     public SamsungTvDeviceActor(SamsungConfig cfg, Guid deviceId, TimeSpan? announceDelay = null,
-        ISamsungArtTransfer? artTransfer = null)
+        ISamsungArtTransfer? artTransfer = null, HttpMessageHandler? httpHandler = null)
     {
         _cfg = cfg;
+        _http = httpHandler is null ? new HttpClient() : new HttpClient(httpHandler);
+        _http.Timeout = TimeSpan.FromSeconds(5);
         _deviceId = deviceId;
         _frameTv = cfg.FrameTv;
         _announceDelay = announceDelay ?? DefaultAnnounceDelay;
@@ -102,12 +110,14 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         _mediator = DistributedPubSub.Get(Context.System).Mediator;
         _artLibrary = Context.ActorOf(
             SamsungArtLibraryActor.Props(cfg.Name, cfg.Host, deviceId, _shardProxy, artTransfer), "art");
+        _appLibrary = Context.ActorOf(SamsungAppLibraryActor.Props(cfg.Name, cfg.ExtraApps), "apps");
 
         ReceiveAsync<Connect>(_ => ConnectAsync());
 
         Receive<Connected>(m =>
         {
             _remote = m.Client;
+            _appLibrary.Tell(new SamsungAppLibraryActor.ChannelOpened(m.Client));
             SetOnline(true);
             // A completed WS handshake is strong positive evidence the TV is reachable - accept it
             // immediately rather than waiting for the next REST poll. A dropped/failed WS alone is
@@ -118,6 +128,18 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
             _log.Info("Samsung TV {Name} connected ({Host})", _cfg.Name, _cfg.Host);
             if (_frameTv) Self.Tell(ConnectArt.Instance);
         });
+
+        // What the TV says on the remote-control channel: only the app library listens (the
+        // installed apps and their icons). The TV's greeting can get here before Connected does,
+        // so a frame is passed on while no socket is set yet; one of a replaced socket is dropped.
+        Receive<RemoteFrame>(m =>
+        {
+            if (_remote is null || ReferenceEquals(m.Client, _remote))
+                _appLibrary.Tell(new SamsungAppLibraryActor.Frame(m.Json));
+        });
+
+        // The owner's arrangement of the apps, from the bridge (which stores it).
+        Receive<SamsungAppLibraryActor.LayoutChanged>(m => _appLibrary.Forward(m));
 
         ReceiveAsync<ConnectArt>(_ => ConnectArtAsync());
 
@@ -167,6 +189,7 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
             {
                 _appIds = m.Installed.ToDictionary(a => a.Index, a => a.AppId);
                 _apps = m.Installed.Select(a => (a.Index, a.Name)).ToList();
+                _appLibrary.Tell(new SamsungAppLibraryActor.Probed(m.Installed));
             }
             Context.Parent.Tell(new SamsungBridgeActor.SamsungCapabilitiesLearned(_cfg.DeviceId, _frameTv, _apps));
         });
@@ -181,6 +204,7 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         Receive<WsClosed>(_ =>
         {
             _remote = null;
+            _appLibrary.Tell(SamsungAppLibraryActor.ChannelClosed.Instance);
             CloseArt();
             SetOnline(false);
             Timers.StartSingleTimer("reconnect", Connect.Instance, ReconnectDelay);
@@ -267,10 +291,13 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         Receive<CommandRejected>(m =>
             _log.Warning("Samsung TV {Name}: {What} rejected ({Reason})", _cfg.Name, m.What, m.Reason));
 
-        // Resources of the device (see DeviceResourceRequest): only a Frame has any, its pictures.
+        // Resources of the device (see DeviceResourceRequest): the apps of every TV, and the
+        // pictures of a Frame.
         Receive<DeviceResourceRequest>(request =>
         {
-            if (_frameTv) _artLibrary.Forward(request);
+            if (request.Path == "apps" || request.Path.StartsWith("apps/", StringComparison.Ordinal))
+                _appLibrary.Forward(request);
+            else if (_frameTv) _artLibrary.Forward(request);
             else Sender.Tell(DeviceResourceResult.Error(404, "This TV has no art mode"));
         });
 
@@ -279,6 +306,19 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
             if (cmd.CapabilityKey == SamsungArtLibraryActor.PictureCapability)
             {
                 _artLibrary.Forward(cmd);
+                return;
+            }
+
+            // Launch by the TV's own app id: what the app grid sends, since the TV's list has no
+            // stable option values. The numeric app_launch below is untouched.
+            if (cmd.CapabilityKey == SamsungCapabilities.AppLaunchIdCapability)
+            {
+                if (!cmd.Value.TryGetText(out var requested) || !SamsungInstalledApps.IsAppId(requested.Trim()))
+                {
+                    _log.Warning("Samsung TV {Name}: launch requested with something that is no app id", _cfg.Name);
+                    return;
+                }
+                LaunchApp(requested.Trim(), byId: true);
                 return;
             }
 
@@ -351,16 +391,7 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
 
             if (frame.Kind == SamsungFrameKind.AppLaunch)
             {
-                var appId = frame.AppId!;
-                var host = _cfg.Host;
-                var http = _http;
-                var self = Self; // captured up front: Self must not be touched after an await
-                RunDetached(async () =>
-                {
-                    if (!await SamsungRestClient.LaunchAppAsync(host, appId, http))
-                        self.Tell(new CommandFailed("app launch",
-                            $"launch of {appId} rejected by {_cfg.Name} at {host}:8001"));
-                }, $"launch {appId} on {_cfg.Name}");
+                LaunchApp(frame.AppId!, byId: false);
                 return;
             }
 
@@ -395,9 +426,27 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         base.PostStop();
     }
 
+    // Launching is a REST POST (the ed.apps.launch socket event is ignored by newer models).
+    // An id given by the caller may simply not exist on this TV, which the TV answers with a
+    // refusal: that is logged, not taken as "unreachable" (the REST poll owns that verdict).
+    private void LaunchApp(string appId, bool byId)
+    {
+        var host = _cfg.Host;
+        var name = _cfg.Name;
+        var http = _http;
+        var self = Self; // captured up front: Self must not be touched after an await
+        RunDetached(async () =>
+        {
+            if (await SamsungRestClient.LaunchAppAsync(host, appId, http)) return;
+            var reason = $"launch of {appId} rejected by {name} at {host}:8001";
+            self.Tell(byId ? new CommandRejected("app launch", reason) : new CommandFailed("app launch", reason));
+        }, $"launch {appId} on {name}");
+    }
+
     private async Task ConnectAsync()
     {
         _receiveCts?.Cancel();
+        if (_remote is not null) _appLibrary.Tell(SamsungAppLibraryActor.ChannelClosed.Instance);
         _remote?.Dispose();
         _remote = null;
 
@@ -417,6 +466,7 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         var cts = new CancellationTokenSource();
         _receiveCts = cts;
         var self = Self;
+        client.MessageReceived += json => self.Tell(new RemoteFrame(client, json));
         // Background receive loop; when it returns (socket closed/faulted) tell the actor to reconnect.
         _ = client.ReceiveLoopAsync(cts.Token).ContinueWith(_ => self.Tell(WsClosed.Instance), TaskScheduler.Default);
 

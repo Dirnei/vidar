@@ -117,7 +117,7 @@ public class SamsungCapabilitiesTests
     // is rejected by command validation and breaks the card.
     private static readonly string[] CardCommandKeys =
     [
-        "power", "art_mode", "art_picture", "app_launch", "mute", "volume", "volume_up", "volume_down",
+        "power", "art_mode", "art_picture", "app_launch", "app_launch_id", "mute", "volume", "volume_up", "volume_down",
         "nav_up", "nav_down", "nav_left", "nav_right", "nav_enter", "nav_back",
         "channel_up", "channel_down",
         "key_home", "key_menu", "key_guide", "source",
@@ -147,6 +147,9 @@ public class SamsungCapabilitiesTests
         // The app grid sends the option's value.
         foreach (var option in caps.Single(c => c.Key == "app_launch").Options!)
             Assert.True(CommandValidator.Check(caps, "app_launch", option.Value).Ok);
+        // The app grid sends the TV's own app id, whatever kind of id it is.
+        Assert.True(CommandValidator.Check(caps, "app_launch_id", "3202302030097").Ok);
+        Assert.False(CommandValidator.Check(caps, "app_launch_id", 5d).Ok);
         // Remote keys are triggers: the card sends `true`.
         foreach (var key in CardCommandKeys.Where(k => caps.Single(c => c.Key == k).ValueKind == ValueKind.Trigger))
             Assert.Equal(true, CommandValidator.Check(caps, key, true).Normalized);

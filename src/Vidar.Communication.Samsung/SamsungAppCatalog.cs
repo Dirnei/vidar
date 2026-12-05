@@ -4,10 +4,11 @@ namespace Vidar.Communication.Samsung;
 /// try. Several ids exist for some apps because older TVs carry them under another id.</summary>
 public sealed record SamsungApp(int Index, string Name, IReadOnlyList<string> Ids);
 
-// The apps the plugin knows how to launch. A TV has no usable "list my apps" call across model
-// years (ed.installedApp.get goes unanswered on a 2017 Q7), but every model answers
-// GET /api/v2/applications/<id> for one id. So each TV is asked which of these it has (see
-// SamsungRestClient.ProbeAppsAsync) and only those are offered.
+// The apps the plugin knows by itself. They are the options of the numeric app_launch capability
+// (stable values automations hold), the fallback for a TV that does not answer the installed-app
+// request (a Frame in art mode; see SamsungInstalledApps), and what puts well-known apps first on
+// the device page. Every model answers GET /api/v2/applications/<id> for one id, so each TV is
+// asked which of these it has (see SamsungRestClient.ProbeAppsAsync).
 public static class SamsungAppCatalog
 {
     // One id per app, the one current models use. Ids are taken from the community list at
