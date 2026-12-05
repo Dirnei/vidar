@@ -31,6 +31,9 @@ export const StatusDot = (props: StatusDotProps) => el(() => host().ui.StatusDot
 /** Address of a still image of the device's camera. */
 export const snapshotUrl = (deviceId: string): string => host().snapshotUrl(deviceId);
 
+/** Address of a resource the device's own integration serves; see `CardHost.resourceUrl`. */
+export const resourceUrl = (deviceId: string, path: string): string => host().resourceUrl(deviceId, path);
+
 /** The contract version of the host the card is running in. */
 export const apiVersion = (): number => host().apiVersion;
 

@@ -23,6 +23,8 @@ export const hostToolkit: CardHost = {
   createRoot,
   ui: { SliderControl, ToggleSwitch, ProgressBar, EnumPicker, CapabilityIcon, StatusDot },
   snapshotUrl: (deviceId: string) => `/api/devices/${encodeURIComponent(deviceId)}/snapshot`,
+  resourceUrl: (deviceId: string, path: string) =>
+    `/api/devices/${encodeURIComponent(deviceId)}/resources/${path.split('/').map(encodeURIComponent).join('/')}`,
   apiVersion: 1,
 };
 

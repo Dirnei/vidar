@@ -108,6 +108,7 @@ written before and after look the same.
 | `ThresholdEvent.v1` | host (pub-sub `threshold-events`) | A threshold rule fired |
 | `InvokePluginAction.v1` / `PluginActionResult.v1` | host → plugin / answer | Run a manifest action |
 | `CaptureSnapshot.v1` / `SnapshotResult.v1` | host → plugin / answer | Latest camera frame |
+| `DeviceResourceRequest.v1` / `DeviceResourceResult.v1` | host → plugin / answer | Read, add to or remove a named resource of a device (see `docs/plugin-ui.md`) |
 | `GetUiAsset.v1` / `UiAssetChunk.v1` | host → plugin / answer | One chunk of an embedded UI asset |
 | `RegisterWebhookListener.v1`, `UnregisterWebhookListener.v1` | plugin → host | Webhook routes |
 | `WebhookRegistryStarted.v1` | host (pub-sub `webhook-registry-started`) | Listeners must register again |

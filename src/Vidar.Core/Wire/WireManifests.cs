@@ -41,6 +41,8 @@ public static class WireManifests
         ("PluginActionResult.v1", typeof(PluginActionResult)),
         ("CaptureSnapshot.v1", typeof(CaptureSnapshot)),
         ("SnapshotResult.v1", typeof(SnapshotResult)),
+        ("DeviceResourceRequest.v1", typeof(DeviceResourceRequest)),
+        ("DeviceResourceResult.v1", typeof(DeviceResourceResult)),
         ("GetUiAsset.v1", typeof(GetUiAsset)),
         ("UiAssetChunk.v1", typeof(UiAssetChunk)),
 

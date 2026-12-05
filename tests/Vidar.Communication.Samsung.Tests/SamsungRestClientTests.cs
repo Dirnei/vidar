@@ -52,6 +52,28 @@ public class SamsungRestClientTests
         Assert.False(absent.FrameTv);
     }
 
+    [Theory]
+    [InlineData("1920x1080", 1920, 1080)]
+    [InlineData("3840x2160", 3840, 2160)]
+    [InlineData("", 0, 0)]
+    [InlineData("big", 0, 0)]
+    [InlineData("0x0", 0, 0)]
+    public void ParseDeviceInfo_reads_the_panel_resolution(string resolution, int width, int height)
+    {
+        var info = SamsungRestClient.ParseDeviceInfo(
+            "{\"device\":{\"id\":\"x\",\"resolution\":\"" + resolution + "\"}}")!;
+
+        Assert.Equal((width, height), (info.Width, info.Height));
+    }
+
+    [Fact]
+    public void ParseDeviceInfo_without_resolution_reports_none()
+    {
+        var info = SamsungRestClient.ParseDeviceInfo("{\"device\":{\"id\":\"x\"}}")!;
+
+        Assert.Equal((0, 0), (info.Width, info.Height));
+    }
+
     [Fact]
     public void ParseDeviceInfo_garbage_returns_null() =>
         Assert.Null(SamsungRestClient.ParseDeviceInfo("not json"));

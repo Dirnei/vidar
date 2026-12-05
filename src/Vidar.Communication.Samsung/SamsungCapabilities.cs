@@ -14,6 +14,10 @@ public static class SamsungCapabilities
     // Art mode is specific to The Frame; an open (not well-known) media type.
     public const string ArtModeType = "media.art_mode";
 
+    // The picture a Frame shows: state is the picture's id on the TV, a command with an id shows
+    // that picture. The pictures themselves are device resources (SamsungArtLibraryActor).
+    public const string ArtPictureType = "media.art_picture";
+
     /// <param name="frameTv">Only The Frame has an art mode; on any other model the toggle would
     /// be dead, so it is left out entirely rather than shipped inert.</param>
     public static List<CapabilityDescriptor> Build(IReadOnlyList<(string AppId, string Name)> apps,
@@ -56,11 +60,18 @@ public static class SamsungCapabilities
         // Art mode reads as powered-off (SamsungArtMode.ResolvePower), so this is not a duplicate
         // of power: it is the difference between a dark panel and one showing a picture.
         if (frameTv)
+        {
             caps.Add(new CapabilityDescriptor
             {
                 Key = "art_mode", Label = "Art Mode", Unit = UnitType.OnOff, Commandable = true,
                 Type = ArtModeType, Kind = ValueKind.Boolean,
             });
+            caps.Add(new CapabilityDescriptor
+            {
+                Key = SamsungArtLibraryActor.PictureCapability, Label = "Art Picture", Unit = UnitType.Text,
+                Commandable = true, Type = ArtPictureType, Kind = ValueKind.String,
+            });
+        }
 
         if (apps.Count > 0)
         {

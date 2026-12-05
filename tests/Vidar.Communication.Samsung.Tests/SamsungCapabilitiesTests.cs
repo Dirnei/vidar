@@ -78,6 +78,19 @@ public class SamsungCapabilitiesTests
     }
 
     [Fact]
+    public void ArtPicture_is_offered_on_a_frame_only()
+    {
+        var picture = SamsungCapabilities.Build(SamsungAppCatalog.Default, frameTv: true)
+            .Single(c => c.Key == "art_picture");
+        Assert.Equal(ValueKind.String, picture.Kind);
+        Assert.Equal(SamsungCapabilities.ArtPictureType, picture.Type);
+        Assert.True(picture.Commandable);
+
+        Assert.DoesNotContain(SamsungCapabilities.Build(SamsungAppCatalog.Default, frameTv: false),
+            c => c.Key == "art_picture");
+    }
+
+    [Fact]
     public void Media_types_kinds_and_the_tv_class_are_declared()
     {
         var caps = SamsungCapabilities.Build(SamsungAppCatalog.Default, frameTv: true).ToDictionary(c => c.Key);
@@ -104,7 +117,7 @@ public class SamsungCapabilitiesTests
     // is rejected by command validation and breaks the card.
     private static readonly string[] CardCommandKeys =
     [
-        "power", "art_mode", "app_launch", "mute", "volume", "volume_up", "volume_down",
+        "power", "art_mode", "art_picture", "app_launch", "mute", "volume", "volume_up", "volume_down",
         "nav_up", "nav_down", "nav_left", "nav_right", "nav_enter", "nav_back",
         "channel_up", "channel_down",
         "key_home", "key_menu", "key_guide", "source",
@@ -127,6 +140,7 @@ public class SamsungCapabilitiesTests
 
         Assert.True(CommandValidator.Check(caps, "power", true).Ok);
         Assert.True(CommandValidator.Check(caps, "art_mode", false).Ok);
+        Assert.True(CommandValidator.Check(caps, "art_picture", "MY_F0010").Ok);
         Assert.True(CommandValidator.Check(caps, "mute", true).Ok);
         Assert.True(CommandValidator.Check(caps, "volume", 0d).Ok);
         Assert.True(CommandValidator.Check(caps, "volume", 100d).Ok);

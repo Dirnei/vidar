@@ -1,0 +1,7 @@
+{
+  "nativeId": "tv-1",
+  "method": "POST",
+  "path": "art/pictures",
+  "body": "/9j/4A==",
+  "contentType": "image/jpeg"
+}

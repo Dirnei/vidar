@@ -11,7 +11,7 @@ namespace Vidar.Communication.Samsung;
 /// exposes send, and surfaces inbound frames (used to capture the pairing token). The two pure
 /// statics carry the protocol logic and are unit-tested; the socket plumbing is exercised at E2E.
 /// </summary>
-public sealed class SamsungRemoteClient : IDisposable
+public sealed class SamsungRemoteClient : IDisposable, ISamsungArtChannel
 {
     private const string Channel = "samsung.remote.control";
     private readonly ClientWebSocket _ws = new();
@@ -72,8 +72,22 @@ public sealed class SamsungRemoteClient : IDisposable
     public Task ConnectAsync(CancellationToken ct) =>
         _ws.ConnectAsync(_url ?? BuildUrl(_host, _name, Token), ct);
 
-    public Task SendAsync(string json, CancellationToken ct = default) =>
-        _ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, ct);
+    // A WebSocket allows one send at a time, and the art channel now has several askers (art
+    // mode status, shown picture, picture requests) that may send in the same instant.
+    private readonly SemaphoreSlim _sendLock = new(1, 1);
+
+    public async Task SendAsync(string json, CancellationToken ct = default)
+    {
+        await _sendLock.WaitAsync(ct);
+        try
+        {
+            await _ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, ct);
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
+    }
 
     /// <summary>Receive loop: raises <see cref="MessageReceived"/> per text frame and captures the
     /// pairing token from the first ms.channel.connect. Returns when the socket closes/faults.</summary>
@@ -105,6 +119,10 @@ public sealed class SamsungRemoteClient : IDisposable
     }
 
     public WebSocketState State => _ws.State;
+
+    // ISamsungArtChannel: what the picture actor needs of the art-channel socket.
+    bool ISamsungArtChannel.IsOpen => _ws.State == WebSocketState.Open;
+    Task ISamsungArtChannel.SendAsync(string json) => SendAsync(json);
 
     public async Task CloseAsync()
     {

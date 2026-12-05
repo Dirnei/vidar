@@ -1,7 +1,7 @@
 // Delivered by this plugin: built to ui/dist/card.js (npm run build), embedded in the worker and
 // served by the host. It imports only the plugin SDK — see docs/plugin-ui.md.
 import React from 'react';
-import { defineCard } from '@vidar/plugin-sdk';
+import { defineCard, resourceUrl } from '@vidar/plugin-sdk';
 import type { Device } from '@vidar/plugin-sdk';
 
 // The Samsung TV as one card, built from the shape of the remote it replaces: a continuous
@@ -46,6 +46,50 @@ const styles = `
   transition: transform 0.2s, background 0.2s; }
 .stv-switch[data-on="true"] { background: var(--accent-teal-dim); border-color: var(--accent-teal); }
 .stv-switch[data-on="true"] span { transform: translateX(20px); background: var(--accent-teal); }
+
+/* Pictures (Frame only). Each tile is a small frame: a thin bezel around the picture, square
+   corners like the TV's own, and a picture that is not 16:9 sits on its matte instead of being
+   cropped - which is what the TV does with it. Teal is art mode's colour throughout the card. */
+.stv-pics-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.stv-pics-note { font-size: 12px; color: var(--text-muted); }
+.stv-pics-note[data-tone="error"] { color: var(--accent-red); }
+.stv-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 10px; }
+.stv-pic { position: relative; aspect-ratio: 16 / 9; padding: 3px; border-radius: 3px;
+  background: var(--bg-surface); border: 1px solid var(--border-default);
+  transition: border-color 0.15s, box-shadow 0.15s; }
+.stv-pic:hover { border-color: var(--text-muted); }
+.stv-pic[data-shown="true"] { border-color: var(--accent-teal); box-shadow: 0 0 0 3px var(--accent-teal-dim); }
+.stv-pic[data-busy="true"] { opacity: 0.6; }
+.stv-pic-show { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: var(--bg-hover);
+  color: var(--text-muted); overflow: hidden; }
+.stv-pic-show:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 3px; }
+.stv-pic-show img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.stv-pic-show span { display: grid; place-items: center; width: 100%; height: 100%; }
+.stv-pic-tag { position: absolute; left: 7px; bottom: 7px; padding: 2px 7px; border-radius: 2px; pointer-events: none;
+  background: var(--accent-teal); color: var(--bg-elevated); font-family: var(--font-body);
+  font-size: 10px; font-weight: 700; letter-spacing: 0.02em; }
+.stv-pic-del { position: absolute; top: 7px; right: 7px; width: 24px; height: 24px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--bg-elevated); border: 1px solid var(--border-default);
+  color: var(--text-secondary); opacity: 0; transition: opacity 0.15s, color 0.15s, border-color 0.15s; }
+.stv-pic:hover .stv-pic-del, .stv-pic:focus-within .stv-pic-del { opacity: 1; }
+.stv-pic-del:hover, .stv-pic-del:focus-visible { color: var(--accent-red); border-color: var(--accent-red); opacity: 1; }
+@media (hover: none) { .stv-pic-del { opacity: 1; } }
+.stv-pic-ask { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 6px; background: var(--bg-elevated); border-radius: 2px;
+  font-size: 12px; color: var(--text-primary); }
+.stv-pic-ask div { display: flex; gap: 6px; }
+.stv-pic-ask button { padding: 4px 9px; border-radius: var(--radius-sm); border: 1px solid var(--border-default);
+  background: transparent; color: var(--text-secondary); font-family: var(--font-body); font-size: 11px; font-weight: 600; }
+.stv-pic-ask button[data-tone="danger"] { color: var(--accent-red); border-color: var(--accent-red); background: var(--accent-red-dim); }
+.stv-pic-ask button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+/* The empty frame: where the next picture goes. */
+.stv-pic-add { aspect-ratio: 16 / 9; border-radius: 3px; border: 1px dashed var(--border-default); background: transparent;
+  color: var(--text-secondary); display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 5px; font-family: var(--font-body); font-size: 12px; font-weight: 600;
+  transition: color 0.15s, border-color 0.15s, background 0.15s; }
+.stv-pic-add:hover:not(:disabled) { color: var(--accent-teal); border-color: var(--accent-teal); background: var(--accent-teal-dim); }
+.stv-pic-add:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.stv-pic-add:disabled { opacity: 0.6; }
 
 /* App chips */
 .stv-apps { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -154,6 +198,195 @@ const IconArt = () => (
     <rect x="3" y="4" width="18" height="16" rx="1.5" /><path d="M6 16l4-5 3 3.5 2-2.5 3 4" />
   </svg>
 );
+
+// ── Pictures (The Frame) ───────────────────────────────────────────────────
+// The pictures live on the TV and are served by this plugin as resources of the device
+// (art/pictures, art/thumbnails/{id}); which one is shown is the capability art_picture.
+
+interface ArtPicture { id: string; width: number; height: number; date: string; uploaded: boolean }
+interface ArtLibrary { current: string | null; width: number; height: number; pictures: ArtPicture[] }
+
+// A request to the plugin may be relayed as one message of limited size; stay well below it.
+const MAX_UPLOAD_BYTES = 1_800_000;
+
+const IconUpload = () => <S d="M12 16V5M7 10l5-5 5 5M5 19h14" size={18} />;
+const IconTrash = () => <S d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" size={13} />;
+
+async function errorText(res: Response, fallback: string): Promise<string> {
+  const text = (await res.text().catch(() => '')).trim();
+  return text && text.length < 200 && !text.startsWith('<') ? text : fallback;
+}
+
+// Scales an image down to fit the TV's panel (never up) and encodes it as JPEG, lowering the
+// quality until it is small enough to send. The TV stores what it gets, so sending a phone
+// photo at full size would only cost time.
+async function fitToPanel(file: File, panelWidth: number, panelHeight: number): Promise<Blob> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const maxW = panelWidth > 0 ? panelWidth : 3840;
+    const maxH = panelHeight > 0 ? panelHeight : 2160;
+    const scale = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const g = canvas.getContext('2d');
+    if (!g) throw new Error('This browser cannot prepare the picture.');
+    g.drawImage(img, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.92, 0.85, 0.75, 0.6, 0.45]) {
+      const blob = await new Promise<Blob | null>(done => canvas.toBlob(done, 'image/jpeg', quality));
+      if (blob && blob.size <= MAX_UPLOAD_BYTES) return blob;
+    }
+    throw new Error('The picture is too large to send, even compressed.');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function ArtPictures({ deviceId, shown, onShow, dim }: {
+  deviceId: string; shown: string | null; onShow: (id: string) => void; dim: boolean;
+}) {
+  const [library, setLibrary] = React.useState<ArtLibrary | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [uploading, setUploading] = React.useState(false);
+  const [asking, setAsking] = React.useState<string | null>(null);   // delete confirmation open on
+  const [deleting, setDeleting] = React.useState<string | null>(null);
+  const [picked, setPicked] = React.useState<string | null>(null);    // clicked, not yet confirmed by the TV
+  const [broken, setBroken] = React.useState<Set<string>>(() => new Set());
+  const fileInput = React.useRef<HTMLInputElement | null>(null);
+  const alive = React.useRef(true);
+  React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  const load = React.useCallback(async () => {
+    try {
+      const res = await fetch(resourceUrl(deviceId, 'art/pictures'));
+      if (!res.ok) throw new Error(await errorText(res, 'The pictures could not be read from the TV.'));
+      const data = await res.json() as ArtLibrary;
+      if (!alive.current) return;
+      setLibrary(data);
+      setError(null);
+    } catch (e) {
+      if (alive.current) setError(e instanceof Error ? e.message : 'The pictures could not be read from the TV.');
+    }
+  }, [deviceId]);
+
+  React.useEffect(() => { void load(); }, [load]);
+
+  const current = shown ?? library?.current ?? null;
+  // The TV reports the picture once it shows it; until then the clicked one is marked.
+  React.useEffect(() => { setPicked(null); }, [current]);
+  // A picture the list does not know was added elsewhere (the phone app): read the list again.
+  const known = library ? library.pictures.some(p => p.id === current) : true;
+  React.useEffect(() => { if (!known) void load(); }, [known, load]);
+
+  const upload = async (file: File) => {
+    setUploading(true);
+    setError(null);
+    try {
+      const blob = await fitToPanel(file, library?.width ?? 0, library?.height ?? 0);
+      const res = await fetch(resourceUrl(deviceId, 'art/pictures'),
+        { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+      if (!res.ok) throw new Error(await errorText(res, 'The TV did not store the picture.'));
+      await load();
+    } catch (e) {
+      if (alive.current)
+        setError(e instanceof Error && e.name !== 'EncodingError' ? e.message : 'That file is not a picture this browser can read.');
+    } finally {
+      if (alive.current) setUploading(false);
+    }
+  };
+
+  const remove = async (id: string) => {
+    setAsking(null);
+    setDeleting(id);
+    setError(null);
+    try {
+      const res = await fetch(resourceUrl(deviceId, `art/pictures/${id}`), { method: 'DELETE' });
+      if (!res.ok) throw new Error(await errorText(res, 'The TV did not delete the picture.'));
+      await load();
+    } catch (e) {
+      if (alive.current) setError(e instanceof Error ? e.message : 'The TV did not delete the picture.');
+    } finally {
+      if (alive.current) setDeleting(null);
+    }
+  };
+
+  const marked = picked ?? current;
+  const note = error ?? (library ? `${library.pictures.length} on the TV` : 'Reading from the TV…');
+
+  return (
+    <div className={dim ? 'stv-dim' : undefined}>
+      <div className="stv-rule" />
+      <div className="stv-pics-head">
+        <span className="stv-label">Pictures</span>
+        <span className="stv-pics-note" data-tone={error ? 'error' : undefined} role={error ? 'alert' : undefined}>
+          {note}
+          {error && !library && (
+            <button className="stv-key" style={{ marginLeft: 10, padding: '4px 10px' }} onClick={() => void load()}>
+              Try again
+            </button>
+          )}
+        </span>
+      </div>
+
+      {library && (
+        <div className="stv-pics">
+          {library.pictures.map(p => {
+            const isShown = p.id === marked;
+            return (
+              <div key={p.id} className="stv-pic" data-shown={isShown} data-busy={deleting === p.id}>
+                <button
+                  className="stv-pic-show"
+                  aria-pressed={isShown}
+                  aria-label={isShown ? `Picture ${p.id}, on display` : `Show picture ${p.id} on the TV`}
+                  title={isShown ? 'On display' : 'Show on the TV'}
+                  onClick={() => { if (!isShown) { setPicked(p.id); onShow(p.id); } }}
+                >
+                  {broken.has(p.id)
+                    ? <span><IconArt /></span>
+                    : <img
+                        src={`${resourceUrl(deviceId, `art/thumbnails/${p.id}`)}?v=${encodeURIComponent(`${p.date}-${p.width}x${p.height}`)}`}
+                        alt="" loading="lazy" draggable={false}
+                        onError={() => setBroken(prev => new Set(prev).add(p.id))}
+                      />}
+                </button>
+                {isShown && <span className="stv-pic-tag">On display</span>}
+                {p.uploaded && asking !== p.id && (
+                  <button className="stv-pic-del" aria-label={`Delete picture ${p.id}`} title="Delete from the TV"
+                    disabled={deleting !== null} onClick={() => setAsking(p.id)}>
+                    <IconTrash />
+                  </button>
+                )}
+                {asking === p.id && (
+                  <div className="stv-pic-ask" role="group" aria-label="Delete this picture from the TV?">
+                    Delete from the TV?
+                    <div>
+                      <button data-tone="danger" autoFocus onClick={() => void remove(p.id)}>Delete</button>
+                      <button onClick={() => setAsking(null)}>Keep</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          <button className="stv-pic-add" disabled={uploading} onClick={() => fileInput.current?.click()}>
+            <IconUpload />
+            {uploading ? 'Uploading…' : 'Upload picture'}
+          </button>
+          <input ref={fileInput} type="file" accept="image/*" hidden
+            onChange={e => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void upload(file);
+            }} />
+        </div>
+      )}
+    </div>
+  );
+}
 
 // ── Key tables ─────────────────────────────────────────────────────────────
 // Capability key → what the button says. Rendered only when the TV actually reports the capability.
@@ -284,6 +517,15 @@ function SamsungTvCard({ device, state, cmd }: Props) {
           </div>
         )}
       </div>
+
+      {has('art_picture') && (
+        <ArtPictures
+          deviceId={device.id}
+          shown={typeof state['art_picture'] === 'string' ? (state['art_picture'] as string) : null}
+          onShow={id => cmd('art_picture', id)}
+          dim={offline}
+        />
+      )}
 
       {appCap?.options && appCap.options.length > 0 && (
         <div className={offline ? 'stv-dim' : undefined}>

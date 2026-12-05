@@ -190,6 +190,9 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
         // Snapshot request relayed by the host for a device of this plugin.
         Receive<CaptureSnapshot>(msg => OnCaptureSnapshot(msg));
 
+        // Resource request relayed by the host for a device of this plugin.
+        Receive<DeviceResourceRequest>(msg => OnDeviceResource(msg));
+
         // The host pulls an embedded UI asset chunk by chunk and caches it.
         Receive<GetUiAsset>(HandleGetUiAsset);
     }
@@ -410,4 +413,13 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
     /// </summary>
     protected virtual void OnCaptureSnapshot(CaptureSnapshot request) =>
         Sender.Tell(new SnapshotResult(null));
+
+    /// <summary>
+    /// Handles a resource request for one of this plugin's devices (an image, a list that is not
+    /// stored as state, an upload). Answer the asker with a <see cref="DeviceResourceResult"/>:
+    /// directly, or capture <c>Sender</c> (or <c>Forward</c> to a device actor) and answer later.
+    /// The default says "not found", so a plugin without resources yields 404 instead of a timeout.
+    /// </summary>
+    protected virtual void OnDeviceResource(DeviceResourceRequest request) =>
+        Sender.Tell(DeviceResourceResult.Error(404, "This device has no such resource"));
 }

@@ -6,7 +6,8 @@ namespace Vidar.Communication.Samsung;
 /// <paramref name="PowerOn"/> is null when the model doesn't report PowerState (fall back to
 /// "REST reachable ⇒ on").</summary>
 public sealed record SamsungDeviceInfo(
-    string Id, string Name, string Model, string Mac, bool? PowerOn, bool TokenAuth, bool FrameTv);
+    string Id, string Name, string Model, string Mac, bool? PowerOn, bool TokenAuth, bool FrameTv,
+    int Width = 0, int Height = 0); // panel resolution, 0 when the TV does not say
 
 public static class SamsungRestClient
 {
@@ -31,13 +32,25 @@ public static class SamsungRestClient
 
             // FrameTVSupport decides whether power needs the art-mode channel: a Frame reports
             // PowerState "on" while showing art. See SamsungArtMode.
+            var (width, height) = ParseResolution(Str("resolution"));
             return new SamsungDeviceInfo(Str("id"), Str("name"), Str("modelName"), Str("wifiMac"),
-                power, Flag("TokenAuthSupport"), Flag("FrameTVSupport"));
+                power, Flag("TokenAuthSupport"), Flag("FrameTVSupport"), width, height);
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    /// <summary>"1920x1080" as numbers; (0, 0) for anything else.</summary>
+    public static (int Width, int Height) ParseResolution(string resolution)
+    {
+        var parts = resolution.Split('x', 'X');
+        return parts.Length == 2
+            && int.TryParse(parts[0], out var width) && int.TryParse(parts[1], out var height)
+            && width > 0 && height > 0
+            ? (width, height)
+            : (0, 0);
     }
 
     public static string AppUrl(string host, string appId) =>

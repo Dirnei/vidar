@@ -69,6 +69,7 @@ interface CardContext {
     React; createRoot;                                 // the host's own React
     ui: { SliderControl, ToggleSwitch, ProgressBar, EnumPicker, CapabilityIcon, StatusDot };
     snapshotUrl(deviceId: string): string;             // still image of the device's camera
+    resourceUrl(deviceId: string, path: string): string; // a resource served by the integration
     apiVersion: 1;
   };
   onError?(error: unknown): void;                      // report a failure after mount returned
@@ -84,6 +85,19 @@ The types live in `frontend/plugin-sdk/contract.ts`. Theme values are the CSS va
 `frontend/src/theme/global.css` (`--bg-elevated`, `--accent-primary`, `--radius-md`, …) and the
 global classes `btn-primary` / `btn-secondary`: a card is mounted into the page, so it inherits
 them. A card is trusted code that runs unsandboxed in the page.
+
+### Device resources
+
+Data that does not fit capability state or commands (an image per item, a list that is not
+stored, an upload) is served by the integration itself as a resource of the device.
+`ctx.host.resourceUrl(deviceId, path)` (SDK: `resourceUrl`) gives the address,
+`/api/devices/{id}/resources/{path}`. The host relays `GET`, `POST` (body up to 2 MB, answered
+`413` beyond) and `DELETE` to the plugin as a `DeviceResourceRequest`; the plugin overrides
+`PluginActorBase.OnDeviceResource` and answers with a `DeviceResourceResult` (status, body with
+content type or a message, optional `MaxAgeSeconds` for the browser cache). A plugin that serves
+nothing answers `404`, a stopped one `503`, no answer within 60 s is `504`. The query string is
+not passed on. The Samsung card's pictures are the working example
+(`SamsungTvDeviceActor.Art.cs`).
 
 A card may draw with plain DOM and ignore `ctx.host`. The usual way is a React component on the
 SDK, which shares the page's one React instance and keeps the bundle small (the three shipped

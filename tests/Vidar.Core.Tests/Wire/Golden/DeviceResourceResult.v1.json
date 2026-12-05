@@ -1,0 +1,7 @@
+{
+  "status": 200,
+  "body": "/9j/4A==",
+  "contentType": "image/jpeg",
+  "message": "from cache",
+  "maxAgeSeconds": 3600
+}

@@ -164,6 +164,14 @@ public sealed class SamsungBridgeActor : PluginActorBase
             $"Connecting to the TV at {host}. Accept the Allow prompt on the TV with the remote; it will appear in the discovered list once paired."));
     }
 
+    // A device's resources (a Frame's pictures) are served by its own actor, which answers the
+    // asker directly.
+    protected override void OnDeviceResource(DeviceResourceRequest request)
+    {
+        if (_children.TryGetValue(request.NativeId, out var child)) child.Forward(request);
+        else Sender.Tell(DeviceResourceResult.Error(503, "The TV is not connected"));
+    }
+
     protected override void OnPluginRegistered(bool enabled, Dictionary<string, string> settings,
         List<RegisterDeviceForPolling> registrations) => PublishStatus("running", _children.Count);
 

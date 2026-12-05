@@ -51,6 +51,31 @@ public sealed class SamsungBridgeActionTests : TestKit
         new("add-device", new Dictionary<string, string> { ["host"] = host });
 
     [Fact]
+    public void DeviceResource_ForATvWithoutAnActor_IsUnavailable()
+    {
+        var bridge = CreateBridge(_ => Task.FromResult(new SamsungBridgeActor.ProbeResult("h", null, null, "unused")));
+
+        bridge.Tell(new DeviceResourceRequest("unknown-tv", "GET", "art/pictures"), TestActor);
+
+        Assert.Equal(503, ExpectMsg<DeviceResourceResult>().Status);
+    }
+
+    [Fact]
+    public void DeviceResource_IsAnsweredByTheTvsOwnActor()
+    {
+        var bridge = CreateBridge(_ => Task.FromResult(new SamsungBridgeActor.ProbeResult("h", null, null, "unused")));
+        bridge.Tell(new RegisterDeviceForPolling(Guid.NewGuid(), "samsung", "tv-1", new(),
+            new Dictionary<string, string> { ["host"] = "no host", ["frameTv"] = "false" }));
+
+        bridge.Tell(new DeviceResourceRequest("tv-1", "GET", "art/pictures"), TestActor);
+
+        // The device actor's own answer for a TV that is no Frame.
+        var result = ExpectMsg<DeviceResourceResult>();
+        Assert.Equal(404, result.Status);
+        Assert.Contains("art mode", result.Message);
+    }
+
+    [Fact]
     public void Manifest_DeclaresAddDeviceWithRequiredHost()
     {
         var manifest = SamsungBridgeActor.ManifestDefinition;

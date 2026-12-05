@@ -70,6 +70,13 @@ export interface CardHost {
   ui: CardToolkitUi;
   /** Address of a still image of the device's camera; add your own cache-busting query. */
   snapshotUrl(deviceId: string): string;
+  /**
+   * Address of a resource the device's own integration serves (an image, a list, an upload
+   * target): use it with `fetch` (GET, POST with a body up to 2 MB, DELETE) or as an image
+   * source. What `path` means is between the card and its integration. A query string you add
+   * is not passed on, so it can serve as a cache key.
+   */
+  resourceUrl(deviceId: string, path: string): string;
   apiVersion: CardApiVersion;
 }
 

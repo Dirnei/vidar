@@ -615,6 +615,23 @@ public sealed class PluginActorBaseTests : TestKit
         Assert.Equal("offline", new SnapshotResult(null, "offline").Reason);
     }
 
+    // ── Device resources ─────────────────────────────────────────────────
+
+    [Fact]
+    public void DeviceResource_Default_RepliesNotFound()
+    {
+        var shardProxy = CreateTestProbe();
+        var pluginRegistry = CreateTestProbe();
+        RegisterProbes(pluginRegistry, shardProxy);
+
+        var plugin = Sys.ActorOf(TestPlugin.Props());
+        plugin.Tell(new DeviceResourceRequest("native-1", "GET", "anything"), TestActor);
+
+        var result = ExpectMsg<DeviceResourceResult>();
+        Assert.Equal(404, result.Status);
+        Assert.Null(result.Body);
+    }
+
     // ── Embedded UI assets ───────────────────────────────────────────────
 
     // Lives in this test assembly, which embeds Plugins/Fixtures/ui-fixture.js as "ui.fixture.js".
