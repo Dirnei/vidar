@@ -1,7 +1,9 @@
 using Akka.Actor;
 using Akka.Event;
+using Akka.Hosting;
 using Vidar.Core.Messages;
 using Vidar.Core.Model;
+using Vidar.Core.Wire;
 using Vidar.Host.Persistence;
 
 namespace Vidar.Host.Actors;
@@ -13,6 +15,8 @@ public sealed class PluginRegistryActor : ReceiveActor
     private readonly IApplicationConfigRepository _appRepo;
     private readonly IPluginManifestRepository _manifestRepo;
     private readonly Dictionary<string, IActorRef> _plugins = new();
+    // Looked up when needed: the status actor is started after this singleton.
+    private readonly ActorRegistry _actorRegistry = ActorRegistry.For(Context.System);
 
     public static Props Props(IDeviceRepository deviceRepo, IApplicationConfigRepository appRepo,
         IPluginManifestRepository manifestRepo) =>
@@ -59,6 +63,24 @@ public sealed class PluginRegistryActor : ReceiveActor
 
     private async Task HandleRegisterPlugin(RegisterPlugin msg)
     {
+        // Handshake: only a plugin built for this platform's protocol version is registered. Any
+        // other is told why, shown as failed on its application card, and gets neither devices
+        // nor commands (RouteToPlugin finds no registration for it).
+        if (msg.ProtocolVersion != WireProtocol.Version)
+        {
+            var reason = $"Built for plugin protocol {msg.ProtocolVersion}; this platform uses {WireProtocol.Version}";
+            if (_plugins.TryGetValue(msg.PluginId, out var registered) && registered.Equals(msg.PluginActor))
+            {
+                _plugins.Remove(msg.PluginId);
+                if (!_plugins.Values.Any(v => v.Equals(registered)))
+                    Context.Unwatch(registered);
+            }
+            _log.Warning("Refused plugin '{PluginId}': {Reason}", msg.PluginId, reason);
+            msg.PluginActor.Tell(new PluginRejected(msg.PluginId, reason));
+            TellStatusActor(new ApplicationStatusActor.PluginRefused(msg.PluginId, reason));
+            return;
+        }
+
         var previousExists = _plugins.TryGetValue(msg.PluginId, out var previous);
         if (previousExists && !previous!.Equals(msg.PluginActor))
         {
@@ -102,6 +124,7 @@ public sealed class PluginRegistryActor : ReceiveActor
             config?.Enabled ?? false,
             config?.Settings ?? new Dictionary<string, string>(),
             registrations));
+        TellStatusActor(new ApplicationStatusActor.PluginAccepted(msg.PluginId));
 
         _log.Info("Plugin '{PluginId}' registered with {RegCount} device registrations, enabled={Enabled}",
             msg.PluginId, registrations.Count, config?.Enabled ?? false);
@@ -145,6 +168,12 @@ public sealed class PluginRegistryActor : ReceiveActor
 
         _log.Info("Plugin '{PluginId}' stored {Count} setting(s) of its own, enabled={Enabled}",
             msg.PluginId, msg.Set.Count, config.Enabled);
+    }
+
+    private void TellStatusActor(object message)
+    {
+        if (_actorRegistry.TryGet<ApplicationStatusActor>(out var statusActor))
+            statusActor.Tell(message, ActorRefs.NoSender);
     }
 
     private static List<RegisterDeviceForPolling> BuildRegistrations(

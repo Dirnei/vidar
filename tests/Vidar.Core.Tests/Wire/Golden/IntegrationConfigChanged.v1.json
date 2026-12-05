@@ -1,0 +1,7 @@
+{
+  "integrationId": "shelly",
+  "enabled": true,
+  "settings": {
+    "pollInterval": "10"
+  }
+}

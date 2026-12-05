@@ -1,13 +1,14 @@
 using System.Text.Json;
 using Vidar.Communication.Dreo;
 using Xunit;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Dreo.Tests;
 
 public class DreoCommandBuilderTests
 {
     private static JsonElement Params(string key, object value) =>
-        JsonDocument.Parse(DreoCommandBuilder.Build(key, value)!).RootElement;
+        JsonDocument.Parse(DreoCommandBuilder.Build(key, CapabilityValue.From(value))!).RootElement;
 
     [Fact]
     public void Build_Fan_EmitsFanonBool()
@@ -74,7 +75,7 @@ public class DreoCommandBuilderTests
     [Fact]
     public void Build_Light_NoKnownField_ReturnsNull()
     {
-        Assert.Null(DreoCommandBuilder.Build("light", new Dictionary<string, object> { ["color_temp"] = 300d }));
+        Assert.Null(DreoCommandBuilder.Build("light", CapabilityValue.From(new Dictionary<string, object> { ["color_temp"] = 300d })));
     }
 
     [Fact]

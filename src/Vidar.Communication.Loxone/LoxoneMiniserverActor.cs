@@ -9,6 +9,7 @@ using MQTTnet;
 using MQTTnet.Formatter;
 using Vidar.Core.Messages;
 using Vidar.Core.Sharding;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Loxone;
 
@@ -257,7 +258,7 @@ public sealed class LoxoneMiniserverActor : ReceiveActor, IWithTimers
     private void ApplyState(Guid deviceId, string controlType, string payload)
     {
         foreach (var (key, value) in LoxoneStateMapper.MapState(controlType, payload))
-            _shardProxy.Tell(new DeviceStateUpdate(deviceId, key, value));
+            _shardProxy.Tell(new DeviceStateUpdate(deviceId, key, CapabilityValue.From(value)));
     }
 
     // One broker connection carries every control this Miniserver owns, so a connection loss/

@@ -14,6 +14,7 @@ using TurboHomeConnect.OAuth;
 using Vidar.Core.Messages;
 using Vidar.Core.Plugins;
 using Vidar.Core.Webhooks;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.HomeConnect;
 
@@ -323,7 +324,7 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
                 {
                     var mappedItems = HomeConnectStateMapper.MapEventItems(evt.Items);
                     foreach (var (key, value) in mappedItems)
-                        ShardProxy.Tell(new DeviceStateUpdate(deviceId, key, value));
+                        ShardProxy.Tell(new DeviceStateUpdate(deviceId, key, CapabilityValue.From(value)));
 
                     if (evt.Type == HomeConnectEventType.Event)
                         ShardProxy.Tell(new DeviceStateUpdate(deviceId, "_eventType", "Event"));
@@ -358,7 +359,7 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
     {
         try
         {
-            if (cmd.Value is string action)
+            if (cmd.Value.TryGetText(out var action))
             {
                 switch (action)
                 {
@@ -368,13 +369,11 @@ public sealed class HomeConnectBridgeActor : PluginActorBase
                 }
             }
 
-            if (cmd.CapabilityKey == "program" && cmd.Value is IDictionary<string, object> extras)
+            if (cmd.CapabilityKey == "program"
+                && cmd.Value.TryGetField("programKey", out var key) && key.TryGetText(out var programKey))
             {
-                if (extras.TryGetValue("programKey", out var keyObj) && keyObj is string programKey)
-                {
-                    await _client!.RequestAsync(new StartProgramCommand(haId, programKey));
-                    return;
-                }
+                await _client!.RequestAsync(new StartProgramCommand(haId, programKey));
+                return;
             }
 
             Log.Warning("Unrecognized command for {HaId}: {CapabilityKey}={Value}", haId, cmd.CapabilityKey, cmd.Value);

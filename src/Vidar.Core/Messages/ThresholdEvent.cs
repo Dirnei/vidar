@@ -1,3 +1,4 @@
+using Vidar.Core.Wire;
 using Vidar.Core.Model;
 namespace Vidar.Core.Messages;
 
@@ -10,4 +11,4 @@ public sealed record ThresholdEvent(
     double CurrentValue,
     double ThresholdValue,
     ThresholdOperator Operator,
-    DateTimeOffset FiredAt);
+    DateTimeOffset FiredAt) : IVidarWire;

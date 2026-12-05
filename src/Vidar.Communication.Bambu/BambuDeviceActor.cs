@@ -8,6 +8,7 @@ using System.Threading.Channels;
 using MQTTnet;
 using Vidar.Core.Messages;
 using Vidar.Core.Sharding;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Bambu;
 
@@ -247,7 +248,7 @@ public sealed class BambuDeviceActor : ReceiveActor, IWithTimers
                 }
             })
             .To(Sink.ForEach<(string CapabilityKey, object Value)>(u =>
-                shard?.Tell(new DeviceStateUpdate(deviceId, u.CapabilityKey, u.Value))))
+                shard?.Tell(new DeviceStateUpdate(deviceId, u.CapabilityKey, CapabilityValue.From(u.Value)))))
             .Run(_materializer);
     }
 

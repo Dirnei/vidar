@@ -34,6 +34,8 @@ public sealed class SamsungBridgeActor : PluginActorBase
         {
             new("host", "Host / IP", Placeholder: "192.168.1.60",
                 Help: "The TV's network address. Change it when the TV got a new IP."),
+            new("extraApps", "Extra apps", Placeholder: "Name=appId, Name=appId",
+                Help: "Apps to offer besides the built-in ones, as Name=appId pairs separated by commas. Only apps the TV actually has are shown."),
         });
 
     // The device card this plugin delivers itself (ui/card.tsx, built to ui/dist/card.js and
@@ -65,7 +67,8 @@ public sealed class SamsungBridgeActor : PluginActorBase
 
     /// <summary>Sent by a device actor once it has reached its TV and knows what it is, so the
     /// bridge can publish the capability set that model actually supports.</summary>
-    public sealed record SamsungCapabilitiesLearned(string NativeId, bool FrameTv);
+    public sealed record SamsungCapabilitiesLearned(string NativeId, bool FrameTv,
+        IReadOnlyList<(int Index, string Name)>? Apps = null);
 
     public SamsungBridgeActor() : this(ProbeAsync) { }
 
@@ -96,7 +99,7 @@ public sealed class SamsungBridgeActor : PluginActorBase
             var deviceId = GetDeviceId(nativeId) ?? Guid.NewGuid();
             var name = string.IsNullOrEmpty(r.Info.Name) ? $"Samsung TV ({r.Host})" : r.Info.Name;
 
-            Discover(deviceId, nativeId, SamsungCapabilities.Build(SamsungAppCatalog.Default, r.Info.FrameTv),
+            Discover(deviceId, nativeId, SamsungCapabilities.Build(SamsungAppCatalog.FirstOffer, r.Info.FrameTv),
                 new Dictionary<string, string>
                 {
                     ["host"] = r.Host,
@@ -117,7 +120,11 @@ public sealed class SamsungBridgeActor : PluginActorBase
         {
             if (!_registered.TryGetValue(m.NativeId, out var reg)) return;
             Discover(reg.DeviceId, m.NativeId,
-                SamsungCapabilities.Build(SamsungAppCatalog.Default, m.FrameTv), reg.Settings,
+                // Apps is null when the TV could not be asked: keep offering the default list then.
+                m.Apps is null
+                    ? SamsungCapabilities.Build(SamsungAppCatalog.FirstOffer, m.FrameTv)
+                    : SamsungCapabilities.Build(m.Apps, m.FrameTv),
+                reg.Settings,
                 SamsungCapabilities.DeviceClass);
             Log.Info("Announced Samsung capabilities for {NativeId} (frame: {Frame})", m.NativeId, m.FrameTv);
         });
@@ -182,7 +189,8 @@ public sealed class SamsungBridgeActor : PluginActorBase
             s.GetValueOrDefault("token", ""),
             s.GetValueOrDefault("model", ""),
             s.GetValueOrDefault("name", reg.NativeId),
-            string.Equals(s.GetValueOrDefault("frameTv", ""), "true", StringComparison.OrdinalIgnoreCase));
+            string.Equals(s.GetValueOrDefault("frameTv", ""), "true", StringComparison.OrdinalIgnoreCase),
+            s.GetValueOrDefault("extraApps", ""));
     }
 
     // ── Spawn / restart (mirrors BambuBridgeActor) ──────────────────────────

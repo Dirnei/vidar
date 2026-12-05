@@ -1,0 +1,13 @@
+{
+  "outcome": "Pending",
+  "message": "Enter the code",
+  "details": [
+    "Found Plug 1"
+  ],
+  "next": {
+    "actionId": "confirm",
+    "values": {
+      "session": "s1"
+    }
+  }
+}

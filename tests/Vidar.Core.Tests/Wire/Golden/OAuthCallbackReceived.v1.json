@@ -1,0 +1,7 @@
+{
+  "integrationId": "spotify",
+  "code": "code-123",
+  "state": "state-456",
+  "receivedAt": "2026-03-04T05:06:07+00:00",
+  "redirectUri": "https://vidar.test/api/oauth/spotify/callback"
+}

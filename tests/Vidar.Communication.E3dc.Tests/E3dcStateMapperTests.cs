@@ -60,7 +60,7 @@ public sealed class E3dcStateMapperTests
         var updates = E3dcStateMapper.MapSnapshot(_deviceId, snapshot);
 
         var battery = updates.First(u => u.CapabilityKey == "batteryCharge");
-        Assert.Equal(75.5f, (float)(double)battery.Value, 0.1f);
+        Assert.Equal(75.5f, (float)(double)battery.Value.ToObject()!, 0.1f);
     }
 
     [Fact]
@@ -88,10 +88,10 @@ public sealed class E3dcStateMapperTests
         var updates = E3dcStateMapper.MapSnapshot(_deviceId, snapshot);
 
         var autarky = updates.First(u => u.CapabilityKey == "autarky");
-        Assert.Equal(90.0f, (float)(double)autarky.Value, 0.1f);
+        Assert.Equal(90.0f, (float)(double)autarky.Value.ToObject()!, 0.1f);
 
         var selfConsumption = updates.First(u => u.CapabilityKey == "selfConsumption");
-        Assert.Equal(85.0f, (float)(double)selfConsumption.Value, 0.1f);
+        Assert.Equal(85.0f, (float)(double)selfConsumption.Value.ToObject()!, 0.1f);
     }
 
     [Fact]

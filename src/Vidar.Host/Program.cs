@@ -2,8 +2,8 @@ using Akka.Actor;
 using Akka.Cluster.Hosting;
 using Akka.Cluster.Sharding;
 using Akka.Hosting;
-using Akka.Remote.Hosting;
 using MongoDB.Driver;
+using Vidar.Core.Hosting;
 using Vidar.Core.Model;
 using Vidar.Core.Sharding;
 using Vidar.Core.Plugins;
@@ -60,16 +60,10 @@ builder.Services.AddAkka("vidar", (configBuilder, sp) =>
     var webhookRetention = TimeSpan.FromHours(
         int.TryParse(Environment.GetEnvironmentVariable("VIDAR_WEBHOOK_RETENTION_HOURS"), out var h) ? h : 24);
 
-    configBuilder.AddHocon(Vidar.Core.ClusterDefaults.SplitBrainResolverHocon, HoconAddMode.Prepend);
-
+    // Shared with every worker: roles [host, vidar], split brain resolver, the wire serializer
+    // and publish-subscribe restricted to Vidar nodes (the stock seed node takes no part in it).
     configBuilder
-        .WithRemoting(hostname, 4053)
-        .WithClustering(new ClusterOptions
-        {
-            SeedNodes = [$"akka.tcp://vidar@{clusterSeed}"],
-            Roles = ["host"]
-        })
-        .WithDistributedPubSub("")
+        .AddVidarCluster(new VidarNodeOptions(VidarClusterHosting.HostRole, hostname, 4053, clusterSeed))
         .WithSingleton<PluginRegistry>(
             "plugin-registry",
             PluginRegistryActor.Props(deviceRepo, appRepo, manifestRepo),

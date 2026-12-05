@@ -2,6 +2,7 @@ using System.Text.Json;
 using Vidar.Communication.Roborock;
 using Vidar.Core.Capabilities;
 using Xunit;
+using Vidar.Core.Wire;
 
 public class RoborockCapabilityModelTests
 {
@@ -77,7 +78,7 @@ public class RoborockCapabilityModelTests
             var check = CommandValidator.Check(caps, key, value);
             Assert.True(check.Ok, $"{key}: {check.Message}");
 
-            var payload = RoborockCommandBuilder.Build(key, check.Normalized!);
+            var payload = RoborockCommandBuilder.Build(key, CapabilityValue.From(check.Normalized));
             Assert.NotNull(payload);
             using var doc = JsonDocument.Parse(payload!);
             Assert.Equal(key, doc.RootElement.GetProperty("capability").GetString());

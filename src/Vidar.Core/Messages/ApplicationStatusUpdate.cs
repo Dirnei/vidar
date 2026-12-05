@@ -1,3 +1,4 @@
+using Vidar.Core.Wire;
 using Vidar.Core.Model;
 
 namespace Vidar.Core.Messages;
@@ -12,4 +13,4 @@ public sealed record ApplicationStatusUpdate(
     // existing publishers (and per-device transport statuses) need no change.
     ApplicationType Type = ApplicationType.Provider,
     // Optional short line shown on the application card ("Connected as a@b.c · 3 devices").
-    string? Detail = null);
+    string? Detail = null) : IVidarWire;

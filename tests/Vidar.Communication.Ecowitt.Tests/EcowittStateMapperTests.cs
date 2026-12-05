@@ -16,7 +16,7 @@ public sealed class EcowittStateMapperTests
     private double ValueOf(string capability)
     {
         var updates = EcowittStateMapper.Map(_deviceId, SampleFields());
-        return Convert.ToDouble(updates.First(u => u.CapabilityKey == capability).Value);
+        return Convert.ToDouble(updates.First(u => u.CapabilityKey == capability).Value.ToObject());
     }
 
     [Fact]
@@ -124,8 +124,8 @@ public sealed class EcowittStateMapperTests
             ["drain_piezo"] = "0.200",
         };
         var updates = EcowittStateMapper.Map(_deviceId, fields);
-        Assert.Equal(2.54, Convert.ToDouble(updates.First(u => u.CapabilityKey == "rainRate").Value), 2);
-        Assert.Equal(5.08, Convert.ToDouble(updates.First(u => u.CapabilityKey == "dailyRain").Value), 2);
+        Assert.Equal(2.54, Convert.ToDouble(updates.First(u => u.CapabilityKey == "rainRate").Value.ToObject()), 2);
+        Assert.Equal(5.08, Convert.ToDouble(updates.First(u => u.CapabilityKey == "dailyRain").Value.ToObject()), 2);
     }
 
     [Fact]

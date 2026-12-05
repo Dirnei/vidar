@@ -1,6 +1,7 @@
 using Vidar.Communication.Spotify;
 using Vidar.Core.Capabilities;
 using Xunit;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Spotify.Tests;
 
@@ -112,7 +113,7 @@ public class SpotifyCapabilitiesTests
         Assert.Equal("previous", CommandValidator.Check(caps, "track", "previous").Normalized);
         Assert.Equal(CommandValidator.NotAnOption, CommandValidator.Check(caps, "track", "sideways").Code);
         Assert.NotNull(SpotifyCommandBuilder.Build("track",
-            CommandValidator.Check(caps, "track", "next").Normalized!, null, isActive: true));
+            CapabilityValue.From(CommandValidator.Check(caps, "track", "next").Normalized), null, isActive: true));
 
         Assert.True(CommandValidator.Check(caps, "refresh", true).Ok);
         Assert.True(CommandValidator.Check(caps, "playback", false).Ok);

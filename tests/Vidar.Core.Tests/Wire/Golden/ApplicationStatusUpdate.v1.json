@@ -1,0 +1,8 @@
+{
+  "applicationId": "shelly",
+  "status": "error",
+  "deviceCount": 3,
+  "errorMessage": "unreachable",
+  "type": "Consumer",
+  "detail": "Connected as a@b.c"
+}

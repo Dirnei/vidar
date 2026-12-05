@@ -5,6 +5,7 @@ using Vidar.Core.Capabilities;
 using Vidar.Core.Messages;
 using Vidar.Core.Plugins;
 using Vidar.Core.Sharding;
+using Vidar.Core.Wire;
 using Vidar.Host.Actors;
 using Vidar.Host.Api.Dto;
 using Vidar.Host.Persistence;
@@ -153,7 +154,9 @@ public sealed class DevicesController : ControllerBase
             forward = value;
         }
 
-        var command = new DeviceCommand(id, device.CommunicationType, device.NativeId, request.CapabilityKey, forward!);
+        // REST value â†’ wire value. Everything CommandValue.FromJson yields is a capability value.
+        var command = new DeviceCommand(id, device.CommunicationType, device.NativeId, request.CapabilityKey,
+            CapabilityValue.From(forward));
         _logger.LogInformation("Sending command {Capability}={Value} ({Type}) to device {DeviceId}",
             request.CapabilityKey, forward, forward?.GetType().Name ?? "null", id);
         var region = _twinRegion.ActorRef;

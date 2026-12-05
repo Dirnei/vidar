@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Vidar.Core.Capabilities;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Zigbee2Mqtt.Tests;
 
@@ -171,7 +172,7 @@ public class Zigbee2MqttLightPayloadTests
 {
     private static JsonElement Build(params (string Key, object Value)[] fields)
     {
-        var payload = Zigbee2MqttLightPayload.Build(fields.ToDictionary(f => f.Key, f => f.Value));
+        var payload = Zigbee2MqttLightPayload.Build(CapabilityValue.From(fields.ToDictionary(f => f.Key, f => f.Value)));
         Assert.NotNull(payload);
         return JsonDocument.Parse(payload!).RootElement;
     }
@@ -236,7 +237,7 @@ public class Zigbee2MqttLightPayloadTests
     [Fact]
     public void NoKnownField_BuildsNothing()
     {
-        var fields = new Dictionary<string, object> { ["bogus"] = 1.0 };
+        var fields = CapabilityValue.From(new Dictionary<string, object> { ["bogus"] = 1.0 });
 
         Assert.False(Zigbee2MqttLightPayload.IsFieldCommand(fields));
         Assert.Null(Zigbee2MqttLightPayload.Build(fields));

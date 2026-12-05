@@ -1,0 +1,98 @@
+{
+  "pluginId": "shelly",
+  "pluginActor": "$actor",
+  "manifest": {
+    "displayName": "Shelly",
+    "icon": "plug",
+    "description": "Shelly relays and dimmers",
+    "settings": [
+      {
+        "key": "pollInterval",
+        "label": "Poll interval",
+        "type": "Number",
+        "placeholder": "10",
+        "defaultValue": "10",
+        "help": "Seconds between polls",
+        "secret": false,
+        "required": true,
+        "options": null
+      },
+      {
+        "key": "mode",
+        "label": "Mode",
+        "type": "Select",
+        "placeholder": null,
+        "defaultValue": null,
+        "help": null,
+        "secret": false,
+        "required": false,
+        "options": [
+          {
+            "value": "a",
+            "label": "A"
+          },
+          {
+            "value": "b",
+            "label": "B"
+          }
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "id": "add",
+        "label": "Add device",
+        "kind": "AddDevice",
+        "inputs": [
+          {
+            "key": "password",
+            "label": "Password",
+            "type": "Password",
+            "placeholder": null,
+            "defaultValue": null,
+            "help": null,
+            "secret": true,
+            "required": false,
+            "options": null
+          }
+        ],
+        "description": "Adds a device by address"
+      }
+    ],
+    "deviceSettings": [
+      {
+        "key": "host",
+        "label": "Address",
+        "type": "Text",
+        "placeholder": null,
+        "defaultValue": null,
+        "help": null,
+        "secret": false,
+        "required": false,
+        "options": null
+      }
+    ],
+    "oAuth": {
+      "authorizeEndpoint": "https://example.test/authorize",
+      "scopes": "read write"
+    },
+    "ui": {
+      "cards": [
+        {
+          "asset": "card.js",
+          "deviceClass": "light",
+          "capabilityTypes": [
+            "light"
+          ],
+          "coversAll": false,
+          "covers": [
+            "light"
+          ],
+          "version": "0123456789abcdef"
+        }
+      ]
+    }
+  },
+  "manifestOnly": false,
+  "protocolVersion": 1
+}

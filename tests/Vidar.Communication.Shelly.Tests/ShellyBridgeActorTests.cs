@@ -8,6 +8,7 @@ using Vidar.Core.Capabilities;
 using Vidar.Core.Messages;
 using Vidar.Core.Plugins;
 using Vidar.Core.Sharding;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Shelly.Tests;
 
@@ -284,7 +285,7 @@ public sealed class ShellyBridgeActorTests : TestKit
         var (handler, bridge, deviceId, nativeId) = LightBridge(2);
 
         bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "light",
-            new Dictionary<string, object> { ["on"] = false }));
+            CapabilityValue.From(new Dictionary<string, object> { ["on"] = false })));
 
         AwaitRequest(handler, r => r.Contains("/rpc/Light.Set") && r.Contains("on=false") && !r.Contains("brightness"));
     }
@@ -296,7 +297,7 @@ public sealed class ShellyBridgeActorTests : TestKit
 
         // Numbers arrive as doubles from the API.
         bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "light",
-            new Dictionary<string, object> { ["brightness"] = 40d }));
+            CapabilityValue.From(new Dictionary<string, object> { ["brightness"] = 40d })));
 
         AwaitRequest(handler, r => r.Contains("/rpc/Light.Set") && r.Contains("on=true") && r.Contains("brightness=40"));
     }
@@ -307,7 +308,7 @@ public sealed class ShellyBridgeActorTests : TestKit
         var (handler, bridge, deviceId, nativeId) = LightBridge(2);
 
         bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "light",
-            new Dictionary<string, object> { ["on"] = false, ["brightness"] = 25d }));
+            CapabilityValue.From(new Dictionary<string, object> { ["on"] = false, ["brightness"] = 25d })));
 
         AwaitRequest(handler, r => r.Contains("/rpc/Light.Set") && r.Contains("on=false") && r.Contains("brightness=25"));
     }
@@ -318,7 +319,7 @@ public sealed class ShellyBridgeActorTests : TestKit
         var (handler, bridge, deviceId, nativeId) = LightBridge(1);
 
         bridge.Tell(new DeviceCommand(deviceId, "shelly", nativeId, "light",
-            new Dictionary<string, object> { ["brightness"] = 60d }));
+            CapabilityValue.From(new Dictionary<string, object> { ["brightness"] = 60d })));
 
         AwaitRequest(handler, r => r.Contains("/light/0") && r.Contains("turn=on") && r.Contains("brightness=60"));
     }

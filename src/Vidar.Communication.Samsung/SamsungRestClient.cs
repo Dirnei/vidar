@@ -43,6 +43,35 @@ public static class SamsungRestClient
     public static string AppUrl(string host, string appId) =>
         $"http://{host}:8001/api/v2/applications/{appId}";
 
+    /// <summary>Which of <paramref name="apps"/> this TV has, each with the id it answers to.
+    /// GET on the applications endpoint only reports status; it never starts the app. Returns null
+    /// when the TV answered none of the requests, so "unreachable" is not mistaken for "no apps".</summary>
+    public static async Task<IReadOnlyList<(int Index, string Name, string AppId)>?> ProbeAppsAsync(
+        string host, IReadOnlyList<SamsungApp> apps, HttpClient http, CancellationToken ct = default)
+    {
+        var installed = new List<(int, string, string)>();
+        var answered = false;
+        foreach (var app in apps)
+        {
+            foreach (var id in app.Ids)
+            {
+                try
+                {
+                    using var response = await http.GetAsync(AppUrl(host, id), ct);
+                    answered = true;
+                    if (!response.IsSuccessStatusCode) continue;
+                    installed.Add((app.Index, app.Name, id));
+                    break;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException or ObjectDisposedException)
+                {
+                    if (!answered) return null; // first request already failed: the TV is not there
+                }
+            }
+        }
+        return answered ? installed : null;
+    }
+
     /// <summary>Launch an app. POST to the applications endpoint - the ed.apps.launch WebSocket
     /// event is accepted but ignored by 2022+ Tizen models. Returns false on any transport failure
     /// or non-success status.</summary>

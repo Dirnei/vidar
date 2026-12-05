@@ -40,7 +40,7 @@ public sealed class SseController : ControllerBase
                     {
                         deviceId = s.DeviceId,
                         capability = s.CapabilityKey,
-                        value = s.Value,
+                        value = s.Value.ToObject(),
                         timestamp = s.Timestamp
                     })),
                     PluginHealthChanged p => ("pluginHealthChanged", JsonSerializer.Serialize(new

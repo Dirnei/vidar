@@ -3,6 +3,7 @@ using Akka.Cluster.Tools.PublishSubscribe;
 using Akka.Event;
 using Vidar.Core.Messages;
 using Vidar.Core.Model;
+using Vidar.Core.Wire;
 using Vidar.Host.Persistence;
 
 namespace Vidar.Host.Actors;
@@ -13,7 +14,7 @@ public sealed class ThresholdEvaluatorActor : ReceiveActor
     private readonly IActorRef _mediator;
     private readonly IThresholdEventLogRepository _eventLogRepo;
     private readonly List<ThresholdRule> _rules = [];
-    private readonly Dictionary<(Guid DeviceId, string CapabilityKey), object> _previousValues = new();
+    private readonly Dictionary<(Guid DeviceId, string CapabilityKey), CapabilityValue> _previousValues = new();
     private readonly HashSet<Guid> _triggeredRules = [];
 
     public static Props Props(IThresholdRuleRepository ruleRepo, IThresholdEventLogRepository eventLogRepo) =>
@@ -160,7 +161,7 @@ public sealed class ThresholdEvaluatorActor : ReceiveActor
             evt.EventName, evt.RuleName, currentNumeric, rule.Value);
     }
 
-    private static bool Evaluate(ThresholdRule rule, object currentValue, object? previousValue, bool hasPrevious, out double currentNumeric)
+    private static bool Evaluate(ThresholdRule rule, CapabilityValue currentValue, CapabilityValue? previousValue, bool hasPrevious, out double currentNumeric)
     {
         currentNumeric = 0;
 
@@ -204,7 +205,7 @@ public sealed class ThresholdEvaluatorActor : ReceiveActor
         };
     }
 
-    private static bool EvaluateBoolean(object currentValue, object? previousValue, bool hasPrevious, bool targetState)
+    private static bool EvaluateBoolean(CapabilityValue currentValue, CapabilityValue? previousValue, bool hasPrevious, bool targetState)
     {
         if (!TryConvertToBool(currentValue, out var current)) return false;
         if (!hasPrevious) return current == targetState;
@@ -212,38 +213,36 @@ public sealed class ThresholdEvaluatorActor : ReceiveActor
         return current == targetState && previous != targetState;
     }
 
-    private static bool EvaluateChanges(object currentValue, object? previousValue, bool hasPrevious)
+    // By content: an object or list value only counts as changed when a field or item differs.
+    private static bool EvaluateChanges(CapabilityValue currentValue, CapabilityValue? previousValue, bool hasPrevious)
     {
         if (!hasPrevious) return false;
-        return !System.Collections.Generic.EqualityComparer<object>.Default.Equals(currentValue, previousValue);
+        return !currentValue.Equals(previousValue);
     }
 
-    private static bool EvaluateStringEquals(object currentValue, string? expected, bool negate)
+    private static bool EvaluateStringEquals(CapabilityValue currentValue, string? expected, bool negate)
     {
-        var current = currentValue?.ToString();
+        // The text of the plain value, exactly as it was compared before values were typed.
+        var current = currentValue.ToObject()?.ToString();
         var match = string.Equals(current, expected, StringComparison.OrdinalIgnoreCase);
         return negate ? !match : match;
     }
 
-    private static bool TryConvertToDouble(object value, out double result)
+    // A number is itself, a boolean is 1 or 0, a text converts when it reads as a number and no
+    // value counts as 0; an object or a list has no numeric reading.
+    private static bool TryConvertToDouble(CapabilityValue value, out double result)
     {
+        if (value.TryGetNumber(out result)) return true;
+        if (value.TryGetBoolean(out var flag)) { result = flag ? 1 : 0; return true; }
+        if (value.TryGetText(out var text)) return double.TryParse(text, out result);
         result = 0;
-        try
-        {
-            result = Convert.ToDouble(value);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
+        return value.IsNone;
     }
 
-    private static bool TryConvertToBool(object value, out bool result)
+    private static bool TryConvertToBool(CapabilityValue value, out bool result)
     {
-        result = false;
-        if (value is bool b) { result = b; return true; }
-        if (value is string s && bool.TryParse(s, out var parsed)) { result = parsed; return true; }
+        if (value.TryGetBoolean(out result)) return true;
+        if (value.TryGetText(out var text) && bool.TryParse(text, out var parsed)) { result = parsed; return true; }
         if (TryConvertToDouble(value, out var d)) { result = d != 0; return true; }
         return false;
     }

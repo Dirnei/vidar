@@ -572,7 +572,7 @@ public sealed class UniFiBridgeActor : PluginActorBase
             if (cmd.CapabilityKey == "power")
             {
                 // Value should be port index for power cycle
-                if (cmd.Value is int portIdx || (cmd.Value is long pl && (portIdx = (int)pl) >= 0))
+                if (cmd.Value.AsInt32() is { } portIdx && portIdx >= 0)
                 {
                     var success = await _client.PowerCyclePortAsync(_siteId, entry.Device.Id, portIdx);
                     Log.Info("Power cycle port {Port} on {Device}: {Result}",

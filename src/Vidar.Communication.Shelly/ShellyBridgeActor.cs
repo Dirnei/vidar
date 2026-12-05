@@ -4,6 +4,7 @@ using System.Text.Json;
 using Vidar.Core.Capabilities;
 using Vidar.Core.Messages;
 using Vidar.Core.Plugins;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Shelly;
 
@@ -73,17 +74,17 @@ public sealed class ShellyBridgeActor : PluginActorBase
             bool requestSent = false;
             try
             {
-                Log.Info("Command value type: {Type}, value: {Value}", cmd.Value?.GetType().FullName ?? "null", cmd.Value);
-                var numericValue = cmd.Value != null ? CoerceToInt(cmd.Value) : null;
-                var boolValue = cmd.Value != null ? CoerceToBool(cmd.Value) : null;
+                Log.Info("Command value kind: {Kind}, value: {Value}", cmd.Value.Kind, cmd.Value);
+                var numericValue = CoerceToInt(cmd.Value);
+                var boolValue = CoerceToBool(cmd.Value);
                 Log.Info("Coerced: numeric={Numeric}, bool={Bool}", numericValue?.ToString() ?? "null", boolValue?.ToString() ?? "null");
 
                 // A light command arrives as an object of fields ({on}, {brightness}); the scalar
                 // forms handled further down are no longer reachable through the API.
-                if (cmd.CapabilityKey == "light" && cmd.Value is IReadOnlyDictionary<string, object> lightFields)
+                if (cmd.CapabilityKey == "light" && cmd.Value.Kind == CapabilityValueKind.Object)
                 {
-                    var on = lightFields.TryGetValue("on", out var onValue) ? CoerceToBool(onValue) : null;
-                    var brightness = lightFields.TryGetValue("brightness", out var brValue) ? CoerceToInt(brValue) : null;
+                    var on = cmd.Value.TryGetField("on", out var onValue) ? CoerceToBool(onValue) : null;
+                    var brightness = cmd.Value.TryGetField("brightness", out var brValue) ? CoerceToInt(brValue) : null;
                     if (on.HasValue || brightness.HasValue)
                     {
                         requestSent = true;
@@ -122,7 +123,7 @@ public sealed class ShellyBridgeActor : PluginActorBase
                             var result = await _httpClient.Gen1SetCoverPositionAsync(device.Host, numericValue.Value);
                             Log.Info("Gen1 cover response from {Host}: {Response}", device.Host, result);
                         }
-                        else if (cmd.Value is string dir)
+                        else if (cmd.Value.TryGetText(out var dir))
                         {
                             if (dir == "open") { requestSent = true; await _httpClient.Gen1OpenCoverAsync(device.Host); }
                             else if (dir == "close") { requestSent = true; await _httpClient.Gen1CloseCoverAsync(device.Host); }
@@ -441,26 +442,16 @@ public sealed class ShellyBridgeActor : PluginActorBase
         ReportDeviceHealthy(deviceId);
     }
 
-    private static int? CoerceToInt(object value) => value switch
-    {
-        int i => i,
-        long l => (int)l,
-        double d => (int)d,
-        float f => (int)f,
-        decimal m => (int)m,
-        System.Text.Json.JsonElement el when el.ValueKind == System.Text.Json.JsonValueKind.Number => el.GetInt32(),
-        string s when int.TryParse(s, out var parsed) => parsed,
-        _ => null
-    };
+    // A number (rounded), or a text that reads as a whole number; null for anything else.
+    private static int? CoerceToInt(CapabilityValue value) =>
+        value.AsInt32() ?? (value.TryGetText(out var text) && int.TryParse(text, out var parsed) ? parsed : null);
 
-    private static bool? CoerceToBool(object value) => value switch
+    // A boolean, or a text that reads as one; null for anything else.
+    private static bool? CoerceToBool(CapabilityValue value)
     {
-        bool b => b,
-        System.Text.Json.JsonElement el when el.ValueKind == System.Text.Json.JsonValueKind.True => true,
-        System.Text.Json.JsonElement el when el.ValueKind == System.Text.Json.JsonValueKind.False => false,
-        string s when bool.TryParse(s, out var parsed) => parsed,
-        _ => null
-    };
+        if (value.TryGetBoolean(out var flag)) return flag;
+        return value.TryGetText(out var text) && bool.TryParse(text, out var parsed) ? parsed : null;
+    }
 
     private sealed record PollSucceeded(string NativeId, Guid DeviceId, List<ShellyCapabilityValue> Updates);
 

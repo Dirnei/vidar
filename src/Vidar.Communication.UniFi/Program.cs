@@ -1,39 +1,15 @@
-using Akka.Cluster.Hosting;
-using Akka.Cluster.Sharding;
-using Akka.Hosting;
-using Akka.Remote.Hosting;
 using Vidar.Communication.UniFi;
-using Vidar.Core.Plugins;
-using Vidar.Core.Sharding;
-using Vidar.Core.Webhooks;
+using Vidar.Core.Hosting;
 
 var builder = Host.CreateApplicationBuilder(args);
 
-var clusterSeed = Environment.GetEnvironmentVariable("VIDAR_CLUSTER_SEED") ?? "localhost:4053";
-var hostname = Environment.GetEnvironmentVariable("VIDAR_HOSTNAME") ?? "localhost";
-var port = int.Parse(Environment.GetEnvironmentVariable("VIDAR_AKKA_PORT") ?? "4056");
 var hostUrl = Environment.GetEnvironmentVariable("VIDAR_HOST_URL") ?? "http://vidar-host:8080";
 
-builder.Services.AddAkka("vidar", (configBuilder, sp) =>
-{
-    configBuilder.AddHocon(Vidar.Core.ClusterDefaults.SplitBrainResolverHocon, HoconAddMode.Prepend);
-
-    configBuilder
-        .WithRemoting(hostname, port)
-        .WithClustering(new ClusterOptions
-        {
-            SeedNodes = [$"akka.tcp://vidar@{clusterSeed}"],
-            Roles = ["communication-unifi"]
-        })
-        .WithDistributedPubSub("")
-        .WithShardRegionProxy<DeviceTwinRegion>("device-twin", "host", new DeviceTwinMessageExtractor(100))
-        .WithSingletonProxy<WebhookRegistry>("webhook-registry", new ClusterSingletonOptions { Role = "host" })
-        .WithSingletonProxy<PluginRegistry>("plugin-registry", new ClusterSingletonOptions { Role = "host" })
-        .WithActors((system, registry, resolver) =>
-        {
-            system.ActorOf(UniFiBridgeActor.Props(hostUrl), "unifi-bridge");
-        });
-});
+// Joins the cluster as "communication-unifi" (VIDAR_CLUSTER_SEED, VIDAR_HOSTNAME, VIDAR_AKKA_PORT,
+// default port 4056) and starts the bridge actor "unifi-bridge".
+builder.Services.AddVidarPlugin("unifi", defaultPort: 4056,
+    _ => UniFiBridgeActor.Props(hostUrl),
+    webhooks: true);
 
 var host = builder.Build();
 await host.RunAsync();

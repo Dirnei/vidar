@@ -7,6 +7,7 @@ using Vidar.Core.Capabilities;
 using Vidar.Core.Messages;
 using Vidar.Core.Model;
 using Vidar.Core.Sharding;
+using Vidar.Core.Wire;
 
 namespace Vidar.Core.Plugins;
 
@@ -29,6 +30,12 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
     private string? _statusDetail;
     private bool _statusPublished;
 
+    // Set while the platform refuses this plugin (protocol version mismatch); see PluginRejected.
+    private bool _rejected;
+    // WireProtocol.Version, unless the test-only VIDAR_TEST_PROTOCOL_VERSION switch overrides it.
+    private readonly int _protocolVersion = WireProtocol.AnnouncedVersion();
+
+    private sealed class RetryRegistration { public static readonly RetryRegistration Instance = new(); }
     private sealed class RepublishStatus { public static readonly RepublishStatus Instance = new(); }
     private sealed class DataWatchdogCheck { public static readonly DataWatchdogCheck Instance = new(); }
 
@@ -126,12 +133,25 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
         Receive<ClusterEvent.CurrentClusterState>(_ => { });
         Receive<ClusterEvent.MemberUp>(msg =>
         {
-            if (msg.Member.HasRole("host"))
-                PluginRegistry.Tell(new RegisterPlugin(PluginId, Self, Manifest));
+            // A refused plugin only retries on its slow timer, never on cluster events.
+            if (msg.Member.HasRole("host") && !_rejected)
+                Register();
         });
+
+        Receive<PluginRejected>(msg =>
+        {
+            _rejected = true;
+            Log.Error("The platform refused to register plugin '{PluginId}': {Reason}. Retrying in {Retry}.",
+                PluginId, msg.Reason, RejectedRetryInterval);
+            Timers.StartSingleTimer("registration-retry", RetryRegistration.Instance, RejectedRetryInterval);
+        });
+
+        Receive<RetryRegistration>(_ => Register());
 
         Receive<PluginRegistered>(msg =>
         {
+            _rejected = false;
+            Timers.Cancel("registration-retry");
             foreach (var reg in msg.Registrations)
             {
                 _configuredDevices[reg.NativeId] = reg.DeviceId;
@@ -178,8 +198,15 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
     {
         base.PreStart();
         Cluster.Get(Context.System).Subscribe(Self, typeof(ClusterEvent.MemberUp));
-        PluginRegistry.Tell(new RegisterPlugin(PluginId, Self, Manifest));
+        Register();
     }
+
+    // The protocol version rides on every registration; the platform refuses any but its own.
+    private void Register() =>
+        PluginRegistry.Tell(new RegisterPlugin(PluginId, Self, Manifest, ProtocolVersion: _protocolVersion));
+
+    /// <summary>How long a refused plugin waits before it asks to be registered again.</summary>
+    protected virtual TimeSpan RejectedRetryInterval => TimeSpan.FromSeconds(60);
 
     protected void Discover(Guid deviceId, string nativeId,
         List<CapabilityDescriptor> capabilities, Dictionary<string, string> metadata,
@@ -189,11 +216,20 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
         Mediator.Tell(new Publish("device-discovered", msg));
     }
 
-    protected void ReportState(Guid deviceId, string capabilityKey, object value)
+    /// <summary>Reports a device's state. Numbers, booleans and strings convert implicitly.</summary>
+    protected void ReportState(Guid deviceId, string capabilityKey, CapabilityValue value)
     {
         ShardProxy.Tell(new DeviceStateUpdate(deviceId, capabilityKey, value));
         DataReceived();
     }
+
+    /// <summary>
+    /// Convenience for a value a mapper holds as <c>object</c> (a dictionary of fields, a list, a
+    /// boxed number). Throws an <see cref="ArgumentException"/> naming the type when it is not a
+    /// capability value; nothing is reported then.
+    /// </summary>
+    protected void ReportState(Guid deviceId, string capabilityKey, object? value) =>
+        ReportState(deviceId, capabilityKey, CapabilityValue.From(value));
 
     /// <summary>
     /// Declares that this plugin produces device data at least every <paramref name="interval"/>.
@@ -341,7 +377,8 @@ public abstract class PluginActorBase : ReceiveActor, IWithTimers
     /// Select input changed). Does not trigger a new <see cref="PluginRegistered"/>.
     /// </summary>
     protected void AnnounceManifest() =>
-        PluginRegistry.Tell(new RegisterPlugin(PluginId, Self, Manifest, ManifestOnly: true));
+        PluginRegistry.Tell(new RegisterPlugin(PluginId, Self, Manifest, ManifestOnly: true,
+            ProtocolVersion: _protocolVersion));
 
     protected Guid? GetDeviceId(string nativeId) =>
         _configuredDevices.TryGetValue(nativeId, out var id) ? id : null;

@@ -1,5 +1,6 @@
 using Vidar.Communication.Loxone;
 using Xunit;
+using Vidar.Core.Wire;
 
 public class LoxoneCommandBuilderTests
 {
@@ -9,7 +10,7 @@ public class LoxoneCommandBuilderTests
     [Fact] public void Light_bool_true_is_on() => Assert.Equal("on", LoxoneCommandBuilder.Build("light", true));
     [Fact] public void Light_number_is_brightness_string() => Assert.Equal("55", LoxoneCommandBuilder.Build("light", 55d));
 
-    private static Dictionary<string, object> Fields(params (string Key, object Value)[] f) => f.ToDictionary(x => x.Key, x => x.Value);
+    private static CapabilityValue Fields(params (string Key, object Value)[] f) => CapabilityValue.From(f.ToDictionary(x => x.Key, x => x.Value));
 
     [Fact] public void Light_on_field_true_is_on() => Assert.Equal("on", LoxoneCommandBuilder.Build("light", Fields(("on", true))));
     [Fact] public void Light_on_field_false_is_off() => Assert.Equal("off", LoxoneCommandBuilder.Build("light", Fields(("on", false))));

@@ -1,13 +1,14 @@
 using System.Text.Json;
 using Vidar.Communication.Bambu;
 using Xunit;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Bambu.Tests;
 
 public class BambuCommandBuilderTests
 {
     private static JsonElement Print(string key, object v) =>
-        JsonDocument.Parse(BambuCommandBuilder.Build(key, v)!).RootElement.GetProperty("print");
+        JsonDocument.Parse(BambuCommandBuilder.Build(key, CapabilityValue.From(v))!).RootElement.GetProperty("print");
 
     [Fact]
     public void Pause_EmitsPauseCommand() =>

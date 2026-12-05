@@ -1,0 +1,4 @@
+{
+  "routeKey": "unifi-protect",
+  "listener": "$actor"
+}

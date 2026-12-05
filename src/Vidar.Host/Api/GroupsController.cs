@@ -5,6 +5,7 @@ using Vidar.Core.Capabilities;
 using Vidar.Core.Messages;
 using Vidar.Core.Model;
 using Vidar.Core.Sharding;
+using Vidar.Core.Wire;
 using Vidar.Host.Api.Dto;
 using Vidar.Host.Persistence;
 
@@ -153,7 +154,8 @@ public sealed class GroupsController : ControllerBase
                 forward = value;
             }
 
-            commands.Add(new DeviceCommand(deviceId, device.CommunicationType, device.NativeId, request.CapabilityKey, forward!));
+            commands.Add(new DeviceCommand(deviceId, device.CommunicationType, device.NativeId, request.CapabilityKey,
+                CapabilityValue.From(forward)));
         }
 
         if (members > 0 && commands.Count == 0 && firstRejection is not null)

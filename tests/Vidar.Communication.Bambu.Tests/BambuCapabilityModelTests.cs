@@ -1,6 +1,7 @@
 using Vidar.Communication.Bambu;
 using Vidar.Core.Capabilities;
 using Xunit;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Bambu.Tests;
 
@@ -87,21 +88,21 @@ public class BambuCapabilityModelTests
         {
             var check = CommandValidator.Check(caps, key, true);
             Assert.True(check.Ok, check.Message);
-            Assert.NotNull(BambuCommandBuilder.Build(key, check.Normalized!));
+            Assert.NotNull(BambuCommandBuilder.Build(key, CapabilityValue.From(check.Normalized)));
         }
 
         foreach (var on in new[] { true, false })
         {
             var check = CommandValidator.Check(caps, "light_chamber", on);
             Assert.True(check.Ok, check.Message);
-            Assert.Contains(on ? "\"led_mode\":\"on\"" : "\"led_mode\":\"off\"", BambuCommandBuilder.Build("light_chamber", check.Normalized!));
+            Assert.Contains(on ? "\"led_mode\":\"on\"" : "\"led_mode\":\"off\"", BambuCommandBuilder.Build("light_chamber", CapabilityValue.From(check.Normalized)));
         }
 
         for (var level = 1d; level <= 4d; level++)
         {
             var check = CommandValidator.Check(caps, "print_speed_profile", level);
             Assert.True(check.Ok, check.Message);
-            Assert.Contains($"\"param\":\"{level:0}\"", BambuCommandBuilder.Build("print_speed_profile", check.Normalized!));
+            Assert.Contains($"\"param\":\"{level:0}\"", BambuCommandBuilder.Build("print_speed_profile", CapabilityValue.From(check.Normalized)));
         }
         Assert.Equal(CommandValidator.OutOfRange, CommandValidator.Check(caps, "print_speed_profile", 5d).Code);
     }

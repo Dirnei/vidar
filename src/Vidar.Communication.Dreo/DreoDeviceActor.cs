@@ -9,6 +9,7 @@ using MQTTnet;
 using MQTTnet.Formatter;
 using Vidar.Core.Messages;
 using Vidar.Core.Sharding;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Dreo;
 
@@ -180,7 +181,7 @@ public sealed class DreoDeviceActor : ReceiveActor, IWithTimers
             })
             .SelectMany(updates => updates)
             .To(Sink.ForEach<(string CapabilityKey, object Value)>(u =>
-                shardProxy.Tell(new DeviceStateUpdate(deviceId, u.CapabilityKey, u.Value))))
+                shardProxy.Tell(new DeviceStateUpdate(deviceId, u.CapabilityKey, CapabilityValue.From(u.Value)))))
             .Run(materializer);
     }
 

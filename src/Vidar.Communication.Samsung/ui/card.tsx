@@ -201,10 +201,13 @@ function SamsungTvCard({ device, state, cmd }: Props) {
   React.useEffect(() => { setVolume(serverVolume); }, [serverVolume]);
   // One press, one command. An absolute set when the TV reports a level to step from (UPnP), the
   // step key otherwise — sending both would move the volume twice.
+  // A TV whose sound goes to a receiver or soundbar reports a fixed 0 and ignores absolute sets,
+  // but forwards the step keys to that device. So at 0 the key is sent: it is right for external
+  // audio and equally right for a TV that really is at 0.
   const stepVolume = (delta: number) => {
     const key = delta > 0 ? 'volume_up' : 'volume_down';
     lightUp(key);
-    if (has('volume') && volume !== null) {
+    if (has('volume') && volume !== null && !(serverVolume === 0 && has(key))) {
       const next = Math.max(0, Math.min(100, volume + delta));
       setVolume(next);
       cmd('volume', next);

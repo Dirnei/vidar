@@ -1,3 +1,4 @@
+using Vidar.Core.Wire;
 namespace Vidar.Core.Messages;
 
 public sealed record WebhookReceived(
@@ -6,4 +7,4 @@ public sealed record WebhookReceived(
     Dictionary<string, string> Headers,
     string ContentType,
     long ContentLength,
-    DateTimeOffset ReceivedAt);
+    DateTimeOffset ReceivedAt) : IVidarWire;

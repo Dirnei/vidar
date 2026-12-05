@@ -1,4 +1,5 @@
 using System.Globalization;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Bambu;
 
@@ -8,13 +9,17 @@ namespace Vidar.Communication.Bambu;
 /// </summary>
 public static class BambuCommandBuilder
 {
-    public static string? Build(string capabilityKey, object value)
+    public static string? Build(string capabilityKey, CapabilityValue value)
     {
-#pragma warning disable CS8321
-        static string I(object v) => Convert.ToInt64(Convert.ToDouble(v, CultureInfo.InvariantCulture))
-            .ToString(CultureInfo.InvariantCulture);
-        static bool B(object v) => v is bool b ? b : Convert.ToDouble(v, CultureInfo.InvariantCulture) != 0;
-#pragma warning restore CS8321
+        // A number, a boolean as 1 or 0, or a text that reads as a number; 0 for anything else.
+        static double N(CapabilityValue v) =>
+            v.TryGetNumber(out var number) ? number
+            : v.TryGetBoolean(out var flag) ? (flag ? 1 : 0)
+            : v.TryGetText(out var text)
+                && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed
+            : 0;
+        static string I(CapabilityValue v) => ((long)Math.Round(N(v))).ToString(CultureInfo.InvariantCulture);
+        static bool B(CapabilityValue v) => v.TryGetBoolean(out var b) ? b : N(v) != 0;
 
         return capabilityKey switch
         {
@@ -24,7 +29,7 @@ public static class BambuCommandBuilder
             "home" => Gcode("G28\n"),
             "nozzle_target" => Gcode($"M104 S{I(value)}\n"),
             "bed_target" => Gcode($"M140 S{I(value)}\n"),
-            "fan_cooling" => Gcode($"M106 P1 S{(int)Math.Round(Convert.ToDouble(value, CultureInfo.InvariantCulture) / 100.0 * 255.0)}\n"),
+            "fan_cooling" => Gcode($"M106 P1 S{(int)Math.Round(N(value) / 100.0 * 255.0)}\n"),
             "print_speed_profile" => $"{{\"print\":{{\"command\":\"print_speed\",\"param\":\"{I(value)}\",\"sequence_id\":\"0\"}}}}",
             "light_chamber" => $"{{\"system\":{{\"command\":\"ledctrl\",\"led_node\":\"chamber_light\",\"led_mode\":\"{(B(value) ? "on" : "off")}\",\"led_on_time\":500,\"led_off_time\":500,\"loop_times\":0,\"interval_time\":0,\"sequence_id\":\"0\"}}}}",
             "ams_load" => $"{{\"print\":{{\"command\":\"ams_change_filament\",\"target\":255,\"sequence_id\":\"0\"}}}}",

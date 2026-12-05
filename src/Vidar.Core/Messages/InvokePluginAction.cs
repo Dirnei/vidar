@@ -1,3 +1,5 @@
+using Vidar.Core.Wire;
+
 namespace Vidar.Core.Messages;
 
 /// <summary>
@@ -5,7 +7,7 @@ namespace Vidar.Core.Messages;
 /// values. The plugin answers the sender with a <see cref="PluginActionResult"/>. Values can be
 /// secrets (access codes, passwords) and must never be logged.
 /// </summary>
-public sealed record InvokePluginAction(string ActionId, Dictionary<string, string> Values);
+public sealed record InvokePluginAction(string ActionId, Dictionary<string, string> Values) : IVidarWire;
 
 /// <summary>
 /// A plugin's answer to an action. <paramref name="Details"/> are lines to list under the message
@@ -17,7 +19,7 @@ public sealed record PluginActionResult(
     PluginActionOutcome Outcome,
     string Message,
     List<string>? Details = null,
-    PluginActionNext? Next = null);
+    PluginActionNext? Next = null) : IVidarWire;
 
 public sealed record PluginActionNext(string ActionId, Dictionary<string, string> Values);
 

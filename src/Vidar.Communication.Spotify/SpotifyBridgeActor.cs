@@ -9,6 +9,7 @@ using Akka.Hosting;
 using Vidar.Core.Messages;
 using Vidar.Core.Plugins;
 using Vidar.Core.Webhooks;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Spotify;
 
@@ -466,7 +467,7 @@ public sealed class SpotifyBridgeActor : PluginActorBase
     private async Task<string?> SendAsync(SpotifyRequest spec, string token, string capabilityKey)
     {
         var url = ApiBase + spec.Path;
-        var query = string.Join("&", spec.Query.Where(kv => kv.Value is not null)
+        var query = string.Join("&", spec.Query.Where(kv => kv.Value != null)
             .Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value!)}"));
         if (query.Length > 0) url += "?" + query;
 
@@ -498,12 +499,5 @@ public sealed class SpotifyBridgeActor : PluginActorBase
         }
     }
 
-    private static int ToVolume(object v) => Math.Clamp(v switch
-    {
-        double d => (int)Math.Round(d),
-        int i => i,
-        long l => (int)l,
-        string s when double.TryParse(s, out var d) => (int)Math.Round(d),
-        _ => 0,
-    }, 0, 100);
+    private static int ToVolume(CapabilityValue v) => Math.Clamp(SpotifyCommandBuilder.ToInt(v), 0, 100);
 }

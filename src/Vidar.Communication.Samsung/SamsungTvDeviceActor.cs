@@ -21,10 +21,12 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
     private readonly SamsungConfig _cfg;
     private readonly Guid _deviceId;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(5) };
-    // v1: the app_launch dropdown Options (built at discovery) and command resolution share ONE
-    // source — the curated catalog — so indices never diverge. Live installed-app refresh (with a
-    // capability re-publish to keep indices aligned) is deferred.
-    private readonly IReadOnlyList<string> _appIds = SamsungCapabilities.AppIds(SamsungAppCatalog.Default);
+    // app_launch option value -> the app id this TV answers to. Starts as the built-in list (one
+    // id each) and is replaced by what the TV says it has once it has been asked (AppsProbed).
+    // Option values are stable per app, so a page still showing the old list cannot launch the
+    // wrong app: a value this TV does not have simply resolves to nothing.
+    private Dictionary<int, string> _appIds = SamsungAppCatalog.Known.ToDictionary(a => a.Index, a => a.Ids[0]);
+    private IReadOnlyList<(int Index, string Name)>? _apps;
 
     private SamsungRemoteClient? _remote;
     private CancellationTokenSource? _receiveCts;
@@ -76,6 +78,7 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
     private sealed record ArtFrame(string Json);
     private sealed record VolumeObserved(int? Level);
     private sealed record MuteObserved(bool? Muted);
+    private sealed record AppsProbed(IReadOnlyList<(int Index, string Name, string AppId)>? Installed);
     private sealed record CommandFailed(string What, string Reason);
     private sealed record CommandRejected(string What, string Reason);
 
@@ -142,8 +145,20 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
         Receive<AnnounceTick>(_ =>
         {
             if (_reachable != true) return;
-            Context.Parent.Tell(new SamsungBridgeActor.SamsungCapabilitiesLearned(_cfg.DeviceId, _frameTv));
+            // Ask the TV which apps it has first; the announcement follows in AppsProbed.
+            SamsungRestClient.ProbeAppsAsync(_cfg.Host, SamsungAppCatalog.For(_cfg.ExtraApps), _http)
+                .PipeTo(Self, success: r => new AppsProbed(r), failure: _ => new AppsProbed(null));
             if (++_announcesSent >= AnnounceAttempts) Timers.Cancel("announce");
+        });
+
+        Receive<AppsProbed>(m =>
+        {
+            if (m.Installed is not null)
+            {
+                _appIds = m.Installed.ToDictionary(a => a.Index, a => a.AppId);
+                _apps = m.Installed.Select(a => (a.Index, a.Name)).ToList();
+            }
+            Context.Parent.Tell(new SamsungBridgeActor.SamsungCapabilitiesLearned(_cfg.DeviceId, _frameTv, _apps));
         });
 
         Receive<ConnectFailed>(m =>
@@ -243,7 +258,21 @@ public sealed class SamsungTvDeviceActor : ReceiveActor, IWithTimers
             // An open remote socket means the TV is awake (Art Mode included), so power-on can be a
             // key press rather than a magic packet.
             var awake = _remote is { State: System.Net.WebSockets.WebSocketState.Open };
-            var frame = SamsungCommandBuilder.Build(cmd.CapabilityKey, cmd.Value, _appIds, awake);
+            // The builder resolves an app by position in a list; hand it this TV's id for the
+            // requested option value at position 0, or nothing when the TV does not have that app.
+            var appIds = Array.Empty<string>();
+            var value = cmd.Value;
+            if (cmd.CapabilityKey == "app_launch")
+            {
+                if (cmd.Value.AsInt32() is not { } option || !_appIds.TryGetValue(option, out var appId))
+                {
+                    _log.Warning("Samsung TV {Name} has no app for option {Option}", _cfg.Name, cmd.Value.ToObject());
+                    return;
+                }
+                appIds = new[] { appId };
+                value = 0;
+            }
+            var frame = SamsungCommandBuilder.Build(cmd.CapabilityKey, value, appIds, awake);
             if (frame is null) return; // read-only / unknown key — nothing to send
 
             if (frame.Kind == SamsungFrameKind.WakeOnLan)

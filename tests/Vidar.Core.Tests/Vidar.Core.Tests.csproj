@@ -23,6 +23,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- One recorded sample per wire manifest, read by WireGoldenTests. -->
+    <None Include="Wire/Golden/*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Vidar.Core\Vidar.Core.csproj" />
   </ItemGroup>
 

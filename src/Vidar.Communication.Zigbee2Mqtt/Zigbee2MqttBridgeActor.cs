@@ -10,6 +10,7 @@ using System.Text.Json;
 using Vidar.Core.Capabilities;
 using Vidar.Core.Messages;
 using Vidar.Core.Plugins;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Zigbee2Mqtt;
 
@@ -303,7 +304,7 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
                 .Where(t => t.Updates != null))
             .SelectMany(t => t.Updates!)
             .To(Sink.ForEach<(Guid DeviceId, string CapabilityKey, object Value)>(u =>
-                ShardProxy.Tell(new DeviceStateUpdate(u.DeviceId, u.CapabilityKey, u.Value))))
+                ShardProxy.Tell(new DeviceStateUpdate(u.DeviceId, u.CapabilityKey, CapabilityValue.From(u.Value)))))
             .Run(materializer);
     }
 
@@ -478,7 +479,7 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
         _ = _mqttClient.PublishAsync(topic, "{\"state\":\"\"}", QualityOfService.AtMostOnceDelivery);
     }
 
-    private static string? BuildCommandPayload(string capabilityKey, object value)
+    private static string? BuildCommandPayload(string capabilityKey, CapabilityValue value)
     {
         return capabilityKey switch
         {
@@ -491,55 +492,44 @@ public sealed class Zigbee2MqttBridgeActor : PluginActorBase
         };
     }
 
-    private static string? BuildLightPayload(object value)
+    private static string? BuildLightPayload(CapabilityValue value)
     {
         // The API sends a light command as an object of fields (on, brightness, color_temp,
         // color_h + color_s); the scalar branches below are no longer reachable through it.
-        if (value is IReadOnlyDictionary<string, object> fields && Zigbee2MqttLightPayload.IsFieldCommand(fields))
-            return Zigbee2MqttLightPayload.Build(fields);
+        if (Zigbee2MqttLightPayload.IsFieldCommand(value))
+            return Zigbee2MqttLightPayload.Build(value);
         if (CoerceToBool(value) is { } on)
             return JsonSerializer.Serialize(new { state = on ? "ON" : "OFF" });
         if (CoerceToNumber(value) is { } brightness)
             return JsonSerializer.Serialize(new { brightness = (int)(brightness / 100.0 * 254.0) });
-        if (value is JsonElement el && el.ValueKind == JsonValueKind.Object)
-            return el.GetRawText();
-        if (value is Dictionary<string, object> dict)
-            return JsonSerializer.Serialize(dict);
-        if (value is string s)
-            return s;
+        // Any other object is a raw zigbee2mqtt payload and goes out as it is.
+        if (value.Kind == CapabilityValueKind.Object)
+            return JsonSerializer.Serialize(value);
+        if (value.TryGetText(out var text))
+            return text;
         return null;
     }
 
-    private static string BuildUpdatePayload(object value)
+    private static string BuildUpdatePayload(CapabilityValue value)
     {
-        var action = value switch
-        {
-            string s => s,
-            // Composite command: {"state":"update"}.
-            IReadOnlyDictionary<string, object> d when d.TryGetValue("state", out var st) && st is string ds => ds,
-            JsonElement el when el.ValueKind == JsonValueKind.String => el.GetString() ?? "update",
-            _ => "update"
-        };
+        // A plain text, or the composite command {"state":"update"}.
+        var action = value.TryGetText(out var text) ? text
+            : value.TryGetField("state", out var state) && state.TryGetText(out var stateText) ? stateText
+            : "update";
         return JsonSerializer.Serialize(new { update = new { state = action } });
     }
 
-    private static double? CoerceToNumber(object value) => value switch
+    // A number, or a text that reads as one; null for anything else.
+    private static double? CoerceToNumber(CapabilityValue value)
     {
-        int i => i,
-        long l => l,
-        double d => d,
-        float f => f,
-        JsonElement el when el.ValueKind == JsonValueKind.Number => el.GetDouble(),
-        string s when double.TryParse(s, out var parsed) => parsed,
-        _ => null
-    };
+        if (value.TryGetNumber(out var number)) return number;
+        return value.TryGetText(out var text) && double.TryParse(text, out var parsed) ? parsed : null;
+    }
 
-    private static bool? CoerceToBool(object value) => value switch
+    // A boolean, or a text that reads as one; null for anything else.
+    private static bool? CoerceToBool(CapabilityValue value)
     {
-        bool b => b,
-        JsonElement el when el.ValueKind == JsonValueKind.True => true,
-        JsonElement el when el.ValueKind == JsonValueKind.False => false,
-        string s when bool.TryParse(s, out var parsed) => parsed,
-        _ => null
-    };
+        if (value.TryGetBoolean(out var flag)) return flag;
+        return value.TryGetText(out var text) && bool.TryParse(text, out var parsed) ? parsed : null;
+    }
 }

@@ -108,7 +108,11 @@ public sealed class DeviceTwinActor : ReceiveActor, IWithUnboundedStash
 
     private async Task HandleStateUpdate(DeviceStateUpdate update)
     {
-        _states[update.CapabilityKey] = update.Value;
+        // Wire value â†’ stored value: documents keep plain values (and the numeric type the
+        // capability is stored with today), never a CapabilityValue.
+        _states.TryGetValue(update.CapabilityKey, out var previous);
+        var stored = StoredValue.For(update.Value, previous);
+        _states[update.CapabilityKey] = stored!;
         var now = DateTime.UtcNow;
         // Arriving data is the strongest health evidence: it clears any reported unhealth.
         var wasOnline = _online;
@@ -133,7 +137,7 @@ public sealed class DeviceTwinActor : ReceiveActor, IWithUnboundedStash
         {
             DeviceId = update.DeviceId,
             Capability = update.CapabilityKey,
-            Value = update.Value,
+            Value = stored!,
             Timestamp = now,
         }).ContinueWith(t =>
         {
@@ -208,7 +212,7 @@ public sealed class DeviceTwinActor : ReceiveActor, IWithUnboundedStash
         {
             DeviceId = command.DeviceId,
             Capability = command.CapabilityKey,
-            Value = command.Value,
+            Value = StoredValue.For(command.Value)!,
             Source = "api",
             Timestamp = DateTime.UtcNow,
         }).ContinueWith(t =>

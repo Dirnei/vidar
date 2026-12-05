@@ -9,4 +9,5 @@ public sealed record SamsungConfig(
     string Token,      // pairing token captured from the on-TV "Allow" prompt
     string Model,
     string Name,
-    bool FrameTv = false); // The Frame: art mode must be consulted to read power (SamsungArtMode)
+    bool FrameTv = false, // The Frame: art mode must be consulted to read power (SamsungArtMode)
+    string ExtraApps = ""); // user-added "Name=appId" pairs, see SamsungAppCatalog.ParseExtra

@@ -1,3 +1,4 @@
+using Vidar.Core.Wire;
 using Akka.Actor;
 namespace Vidar.Core.Messages;
 public sealed record RegisterWebhookListener(
@@ -6,4 +7,4 @@ public sealed record RegisterWebhookListener(
     WebhookAuthMode AuthMode = WebhookAuthMode.None,
     string? Secret = null,
     string? HeaderName = null,
-    string? IntegrationId = null);
+    string? IntegrationId = null) : IVidarWire;

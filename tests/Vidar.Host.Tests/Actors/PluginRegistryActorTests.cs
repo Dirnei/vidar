@@ -111,7 +111,7 @@ public sealed class PluginRegistryActorTests : TestKit
         _deviceRepo.GetAllAsync().Returns(new List<DeviceConfiguration>());
 
         var registry = CreateActor();
-        registry.Tell(new RouteToPlugin("nonexistent", "hello"));
+        registry.Tell(new RouteToPlugin("nonexistent", new DeviceHealthy(Guid.NewGuid())));
 
         ExpectNoMsg(TimeSpan.FromMilliseconds(300));
     }
@@ -131,7 +131,7 @@ public sealed class PluginRegistryActorTests : TestKit
         Thread.Sleep(500);
 
         // After termination, routing should silently drop
-        registry.Tell(new RouteToPlugin("shelly", "hello"));
+        registry.Tell(new RouteToPlugin("shelly", new DeviceHealthy(Guid.NewGuid())));
         ExpectNoMsg(TimeSpan.FromMilliseconds(300));
     }
 
@@ -186,8 +186,8 @@ public sealed class PluginRegistryActorTests : TestKit
         probe2.ExpectMsg<PluginRegistered>();
 
         // Route should go to probe2 now
-        registry.Tell(new RouteToPlugin("shelly", "test"));
-        probe2.ExpectMsg<string>(s => s == "test");
+        registry.Tell(new RouteToPlugin("shelly", new DeviceUnhealthy(Guid.Empty, "test")));
+        probe2.ExpectMsg<DeviceUnhealthy>(m => m.Reason == "test");
         probe1.ExpectNoMsg(TimeSpan.FromMilliseconds(300));
     }
 
@@ -362,8 +362,8 @@ public sealed class PluginRegistryActorTests : TestKit
         await _manifestRepo.Received(1).UpsertAsync("loxone", second);
 
         // The plugin is still routable afterwards.
-        registry.Tell(new RouteToPlugin("loxone", "ping"));
-        pluginProbe.ExpectMsg<string>(s => s == "ping");
+        registry.Tell(new RouteToPlugin("loxone", new DeviceUnhealthy(Guid.Empty, "ping")));
+        pluginProbe.ExpectMsg<DeviceUnhealthy>(m => m.Reason == "ping");
     }
 
     // ── Registration shape ──────────────────────────────────────────────────

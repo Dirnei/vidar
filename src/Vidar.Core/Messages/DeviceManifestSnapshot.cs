@@ -1,3 +1,4 @@
+using Vidar.Core.Wire;
 namespace Vidar.Core.Messages;
 
 // Published by a provider bridge on each full discovery pass: the complete set of NativeIds it
@@ -6,4 +7,4 @@ namespace Vidar.Core.Messages;
 public sealed record DeviceManifestSnapshot(
     string CommunicationType,
     string ScopeKey,
-    IReadOnlyList<string> NativeIds);
+    IReadOnlyList<string> NativeIds) : IVidarWire;

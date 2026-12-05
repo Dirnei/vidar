@@ -1,5 +1,6 @@
 using System.Net.Http;
 using System.Text.Json;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Spotify;
 
@@ -14,7 +15,7 @@ public static class SpotifyCommandBuilder
     // when it is null/empty (the central "Spotify Player" acting on whatever is currently playing),
     // device_id is omitted so the command hits the active device. "Play here" (transfer) applies when
     // a non-null target is not the active device. The `zone` key transfers the stream to `value`.
-    public static SpotifyRequest? Build(string capabilityKey, object value, string? deviceId, bool isActive)
+    public static SpotifyRequest? Build(string capabilityKey, CapabilityValue value, string? deviceId, bool isActive)
     {
         var dev = string.IsNullOrEmpty(deviceId)
             ? Empty
@@ -31,7 +32,7 @@ public static class SpotifyCommandBuilder
                 return new SpotifyRequest(HttpMethod.Put, "/me/player", Empty, body);
 
             case "track":
-                return value?.ToString()?.ToLowerInvariant() switch
+                return (value.TryGetText(out var track) ? track.ToLowerInvariant() : null) switch
                 {
                     "next" => new SpotifyRequest(HttpMethod.Post, "/me/player/next", dev, null),
                     "previous" or "prev" => new SpotifyRequest(HttpMethod.Post, "/me/player/previous", dev, null),
@@ -45,7 +46,7 @@ public static class SpotifyCommandBuilder
                 return new SpotifyRequest(HttpMethod.Put, "/me/player/volume", q, null);
 
             case "zone":
-                var target = value?.ToString();
+                var target = value.TryGetText(out var zone) ? zone : null;
                 if (string.IsNullOrWhiteSpace(target)) return null;
                 var transfer = JsonSerializer.Serialize(new { device_ids = new[] { target }, play = true });
                 return new SpotifyRequest(HttpMethod.Put, "/me/player", Empty, transfer);
@@ -55,21 +56,15 @@ public static class SpotifyCommandBuilder
         }
     }
 
-    private static bool ToBool(object v) => v switch
+    // A boolean, a text that reads as one, or a number other than zero.
+    private static bool ToBool(CapabilityValue v)
     {
-        bool b => b,
-        string s when bool.TryParse(s, out var b) => b,
-        double d => d != 0,
-        long l => l != 0,
-        _ => false,
-    };
+        if (v.TryGetBoolean(out var b)) return b;
+        if (v.TryGetText(out var s) && bool.TryParse(s, out var parsed)) return parsed;
+        return v.TryGetNumber(out var d) && d != 0;
+    }
 
-    private static int ToInt(object v) => v switch
-    {
-        double d => (int)Math.Round(d),
-        int i => i,
-        long l => (int)l,
-        string s when double.TryParse(s, out var d) => (int)Math.Round(d),
-        _ => 0,
-    };
+    // A number (rounded), or a text that reads as one; 0 for anything else.
+    internal static int ToInt(CapabilityValue v) =>
+        v.AsInt32() ?? (v.TryGetText(out var s) && double.TryParse(s, out var d) ? (int)Math.Round(d) : 0);
 }

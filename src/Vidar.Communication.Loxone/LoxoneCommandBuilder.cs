@@ -1,4 +1,5 @@
 using System.Globalization;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Loxone;
 
@@ -6,7 +7,7 @@ namespace Vidar.Communication.Loxone;
 // URL (jdev/sps/io/<uuid>/<command>). Vendor-envelope-free (mirrors DreoCommandBuilder).
 public static class LoxoneCommandBuilder
 {
-    public static string? Build(string capabilityKey, object value) => capabilityKey switch
+    public static string? Build(string capabilityKey, CapabilityValue value) => capabilityKey switch
     {
         "switch" => ToBool(value) ? "on" : "off",
         "light" => BuildLight(value),
@@ -25,53 +26,46 @@ public static class LoxoneCommandBuilder
     };
 
     // Composite light: a bool toggles on/off; a number is a brightness percent (0..100).
-    private static string? BuildLight(object value)
+    private static string? BuildLight(CapabilityValue value)
     {
         // The API sends a light command as an object of fields. One Loxone verb per command:
         // off wins, a brightness (which also switches on) comes before a bare on.
-        if (value is IReadOnlyDictionary<string, object> fields)
+        if (value.Kind == CapabilityValueKind.Object)
         {
-            var on = fields.TryGetValue("on", out var o) && o is bool ob ? ob : (bool?)null;
+            var on = value.TryGetField("on", out var o) && o.TryGetBoolean(out var ob) ? ob : (bool?)null;
             if (on == false) return "off";
-            if (fields.TryGetValue("brightness", out var br) && br is double or long or int)
-                return Math.Clamp(ToInt(br), 0, 100).ToString(CultureInfo.InvariantCulture);
+            if (value.TryGetField("brightness", out var br) && br.AsInt32() is { } percent)
+                return Math.Clamp(percent, 0, 100).ToString(CultureInfo.InvariantCulture);
             return on == true ? "on" : null;
         }
-        if (value is bool b) return b ? "on" : "off";
-        if (value is string s && bool.TryParse(s, out var sb)) return sb ? "on" : "off";
+        if (value.TryGetBoolean(out var b)) return b ? "on" : "off";
+        if (value.TryGetText(out var s) && bool.TryParse(s, out var sb)) return sb ? "on" : "off";
         return Math.Clamp(ToInt(value), 0, 100).ToString(CultureInfo.InvariantCulture);
     }
 
-    private static bool ToBool(object v) => v switch
+    // A boolean, a text that reads as one, or a number other than zero.
+    private static bool ToBool(CapabilityValue v)
     {
-        bool b => b,
-        string s when bool.TryParse(s, out var b) => b,
-        double d => d != 0,
-        _ => false,
-    };
+        if (v.TryGetBoolean(out var b)) return b;
+        if (v.TryGetText(out var s) && bool.TryParse(s, out var parsed)) return parsed;
+        return v.TryGetNumber(out var d) && d != 0;
+    }
 
-    private static int ToInt(object v) => v switch
-    {
-        double d => (int)Math.Round(d),
-        int i => i,
-        long l => (int)l,
-        string s when double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) => (int)Math.Round(d),
-        _ => 0,
-    };
+    private static int ToInt(CapabilityValue v) => (int)Math.Round(ToDouble(v));
 
-    private static double ToDouble(object v) => v switch
+    // A number, or a text that reads as one; 0 for anything else.
+    private static double ToDouble(CapabilityValue v)
     {
-        double d => d,
-        int i => i,
-        long l => l,
-        string s when double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) => d,
-        _ => 0,
-    };
+        if (v.TryGetNumber(out var d)) return d;
+        return v.TryGetText(out var s) && double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : 0;
+    }
 
     // Color arrives as a hex string ("#RRGGBB"); pass it through normalized (uppercase, leading #).
-    private static string ToHex(object v)
+    private static string ToHex(CapabilityValue v)
     {
-        var s = v as string ?? "";
+        var s = v.TryGetText(out var text) ? text : "";
         s = s.Trim();
         if (!s.StartsWith('#')) s = "#" + s;
         return s.ToUpperInvariant();

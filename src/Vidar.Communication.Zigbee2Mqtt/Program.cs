@@ -1,16 +1,8 @@
-using Akka.Cluster.Hosting;
-using Akka.Cluster.Sharding;
-using Akka.Hosting;
-using Akka.Remote.Hosting;
 using Vidar.Communication.Zigbee2Mqtt;
-using Vidar.Core.Plugins;
-using Vidar.Core.Sharding;
+using Vidar.Core.Hosting;
 
 var builder = Host.CreateApplicationBuilder(args);
 
-var clusterSeed = Environment.GetEnvironmentVariable("VIDAR_CLUSTER_SEED") ?? "localhost:4053";
-var hostname = Environment.GetEnvironmentVariable("VIDAR_HOSTNAME") ?? "localhost";
-var port = int.Parse(Environment.GetEnvironmentVariable("VIDAR_AKKA_PORT") ?? "4055");
 var mqttHost = Environment.GetEnvironmentVariable("VIDAR_MQTT_HOST") ?? "localhost";
 var mqttPort = int.Parse(Environment.GetEnvironmentVariable("VIDAR_MQTT_PORT") ?? "1883");
 var mqttUser = Environment.GetEnvironmentVariable("VIDAR_MQTT_USER");
@@ -19,25 +11,10 @@ var baseTopic = Environment.GetEnvironmentVariable("VIDAR_Z2M_BASE_TOPIC") ?? "z
 
 var mqttConfig = new Zigbee2MqttConfig(mqttHost, mqttPort, mqttUser, mqttPassword, baseTopic);
 
-builder.Services.AddAkka("vidar", (configBuilder, sp) =>
-{
-    configBuilder.AddHocon(Vidar.Core.ClusterDefaults.SplitBrainResolverHocon, HoconAddMode.Prepend);
-
-    configBuilder
-        .WithRemoting(hostname, port)
-        .WithClustering(new ClusterOptions
-        {
-            SeedNodes = [$"akka.tcp://vidar@{clusterSeed}"],
-            Roles = ["communication-zigbee2mqtt"]
-        })
-        .WithDistributedPubSub("")
-        .WithShardRegionProxy<DeviceTwinRegion>("device-twin", "host", new DeviceTwinMessageExtractor(100))
-        .WithSingletonProxy<PluginRegistry>("plugin-registry", new ClusterSingletonOptions { Role = "host" })
-        .WithActors((system, registry, resolver) =>
-        {
-            system.ActorOf(Zigbee2MqttBridgeActor.Props(mqttConfig), "zigbee2mqtt-bridge");
-        });
-});
+// Joins the cluster as "communication-zigbee2mqtt" (VIDAR_CLUSTER_SEED, VIDAR_HOSTNAME, VIDAR_AKKA_PORT,
+// default port 4055) and starts the bridge actor "zigbee2mqtt-bridge".
+builder.Services.AddVidarPlugin("zigbee2mqtt", defaultPort: 4055,
+    _ => Zigbee2MqttBridgeActor.Props(mqttConfig));
 
 var host = builder.Build();
 await host.RunAsync();

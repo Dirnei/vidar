@@ -1,0 +1,73 @@
+{
+  "deviceId": "7f1c0f6e-4b54-4c62-9a3b-0c5d7f1e2a01",
+  "communicationType": "shelly",
+  "nativeId": "shelly-plug-1",
+  "capabilities": [
+    {
+      "key": "light",
+      "label": "Light",
+      "unit": "Watts",
+      "commandable": true,
+      "min": null,
+      "max": null,
+      "options": null,
+      "type": "light",
+      "kind": "Composite",
+      "step": null,
+      "values": null,
+      "fields": [
+        {
+          "key": "on",
+          "label": "On",
+          "kind": "Boolean",
+          "unit": "Watts",
+          "commandable": true,
+          "min": null,
+          "max": null,
+          "step": null,
+          "values": null,
+          "options": null
+        },
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "kind": "Numeric",
+          "unit": "Percent",
+          "commandable": true,
+          "min": 0,
+          "max": 100,
+          "step": 1,
+          "values": null,
+          "options": null
+        }
+      ]
+    },
+    {
+      "key": "mode",
+      "label": "Mode",
+      "unit": "Watts",
+      "commandable": true,
+      "min": 1,
+      "max": 2,
+      "options": [
+        {
+          "value": 1,
+          "label": "Straight"
+        },
+        {
+          "value": 2,
+          "label": "Natural"
+        }
+      ],
+      "type": "mode",
+      "kind": "Numeric",
+      "step": 1,
+      "values": null,
+      "fields": null
+    }
+  ],
+  "settings": {
+    "host": "192.168.1.20",
+    "generation": "2"
+  }
+}

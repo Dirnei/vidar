@@ -1,0 +1,8 @@
+{
+  "routeKey": "unifi-protect",
+  "listener": "$actor",
+  "authMode": "HeaderToken",
+  "secret": "s3cret",
+  "headerName": "X-Token",
+  "integrationId": "unifi"
+}

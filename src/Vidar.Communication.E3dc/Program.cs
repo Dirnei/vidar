@@ -1,36 +1,12 @@
-using Akka.Cluster.Hosting;
-using Akka.Cluster.Sharding;
-using Akka.Hosting;
-using Akka.Remote.Hosting;
 using Vidar.Communication.E3dc;
-using Vidar.Core.Plugins;
-using Vidar.Core.Sharding;
+using Vidar.Core.Hosting;
 
 var builder = Host.CreateApplicationBuilder(args);
 
-var clusterSeed = Environment.GetEnvironmentVariable("VIDAR_CLUSTER_SEED") ?? "localhost:4053";
-var hostname = Environment.GetEnvironmentVariable("VIDAR_HOSTNAME") ?? "localhost";
-var port = int.Parse(Environment.GetEnvironmentVariable("VIDAR_AKKA_PORT") ?? "4058");
-
-builder.Services.AddAkka("vidar", (configBuilder, sp) =>
-{
-    configBuilder.AddHocon(Vidar.Core.ClusterDefaults.SplitBrainResolverHocon, HoconAddMode.Prepend);
-
-    configBuilder
-        .WithRemoting(hostname, port)
-        .WithClustering(new ClusterOptions
-        {
-            SeedNodes = [$"akka.tcp://vidar@{clusterSeed}"],
-            Roles = ["communication-e3dc"]
-        })
-        .WithDistributedPubSub("")
-        .WithShardRegionProxy<DeviceTwinRegion>("device-twin", "host", new DeviceTwinMessageExtractor(100))
-        .WithSingletonProxy<PluginRegistry>("plugin-registry", new ClusterSingletonOptions { Role = "host" })
-        .WithActors((system, registry, resolver) =>
-        {
-            system.ActorOf(E3dcBridgeActor.Props(), "e3dc-bridge");
-        });
-});
+// Joins the cluster as "communication-e3dc" (VIDAR_CLUSTER_SEED, VIDAR_HOSTNAME, VIDAR_AKKA_PORT,
+// default port 4058) and starts the bridge actor "e3dc-bridge".
+builder.Services.AddVidarPlugin("e3dc", defaultPort: 4058,
+    _ => E3dcBridgeActor.Props());
 
 var host = builder.Build();
 await host.RunAsync();

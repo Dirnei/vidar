@@ -17,7 +17,12 @@ public static class SamsungCapabilities
     /// <param name="frameTv">Only The Frame has an art mode; on any other model the toggle would
     /// be dead, so it is left out entirely rather than shipped inert.</param>
     public static List<CapabilityDescriptor> Build(IReadOnlyList<(string AppId, string Name)> apps,
-        bool frameTv = false)
+        bool frameTv = false) =>
+        Build(apps.Select((a, i) => (i, a.Name)).ToList(), frameTv);
+
+    /// <param name="apps">The apps to offer, each with its stable option value (see
+    /// SamsungAppCatalog): values need not be contiguous, a TV only lists what it has.</param>
+    public static List<CapabilityDescriptor> Build(IReadOnlyList<(int Index, string Name)> apps, bool frameTv)
     {
         var caps = new List<CapabilityDescriptor>
         {
@@ -67,7 +72,7 @@ public static class SamsungCapabilities
                 Commandable = true,
                 Type = CapabilityTypes.MediaApp,
                 Kind = ValueKind.Numeric,
-                Options = apps.Select((a, i) => new CapabilityOption(i, a.Name)).ToList(),
+                Options = apps.Select(a => new CapabilityOption(a.Index, a.Name)).ToList(),
             });
         }
 

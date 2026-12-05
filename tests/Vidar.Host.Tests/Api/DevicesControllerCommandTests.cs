@@ -9,6 +9,7 @@ using Vidar.Core.Messages;
 using Vidar.Core.Model;
 using Vidar.Core.Plugins;
 using Vidar.Core.Sharding;
+using Vidar.Core.Wire;
 using Vidar.Host.Actors;
 using Vidar.Host.Api;
 using Vidar.Host.Api.Dto;
@@ -120,8 +121,9 @@ public sealed class DevicesControllerCommandTests
         await Send(controller, "cover", "40");
         await Send(controller, "cover", "40.5");
 
-        // Integers were always doubles on the wire; plugin command builders rely on it.
-        Assert.Equal(new object[] { 40.0, 40.5 }, _region.Commands.Select(c => c.Value).ToArray());
+        // Integers were always doubles on the wire; on the typed wire both are plain numbers.
+        Assert.All(_region.Commands, c => Assert.Equal(CapabilityValueKind.Number, c.Value.Kind));
+        Assert.Equal(new object?[] { 40.0, 40.5 }, _region.Commands.Select(c => c.Value.ToObject()).ToArray());
     }
 
     [Fact]
@@ -130,7 +132,9 @@ public sealed class DevicesControllerCommandTests
         var result = await Send(Controller(), "light", """{"on":true,"brightness":40}""");
 
         Assert.IsType<AcceptedResult>(result);
-        var value = Assert.IsType<Dictionary<string, object>>(Assert.Single(_region.Commands).Value);
+        var command = Assert.Single(_region.Commands);
+        Assert.Equal(CapabilityValueKind.Object, command.Value.Kind);
+        var value = Assert.IsType<Dictionary<string, object>>(command.Value.ToObject());
         Assert.Equal(true, value["on"]);
         Assert.Equal(40.0, value["brightness"]);
         Assert.Equal(2, value.Count);
@@ -371,7 +375,7 @@ public sealed class GroupsControllerCommandTests
         Assert.IsType<AcceptedResult>(result);
         var command = Assert.Single(_region.Commands);
         Assert.Equal(dimmable.Id, command.DeviceId);
-        Assert.Equal(40.0, Assert.IsType<Dictionary<string, object>>(command.Value)["brightness"]);
+        Assert.Equal(40.0, Assert.IsType<Dictionary<string, object>>(command.Value.ToObject())["brightness"]);
     }
 
     [Fact]

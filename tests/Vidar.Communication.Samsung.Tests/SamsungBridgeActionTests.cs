@@ -69,9 +69,11 @@ public sealed class SamsungBridgeActionTests : TestKit
     // The device page offers exactly the per-device settings a plugin declares; changing one
     // re-registers the device, and this bridge takes the new address from the registration.
     [Fact]
-    public void Manifest_DeclaresHostAsDeviceSetting()
+    public void Manifest_DeclaresHostAndExtraAppsAsDeviceSettings()
     {
-        var host = Assert.Single(SamsungBridgeActor.ManifestDefinition.DeviceSettings!);
+        var settings = SamsungBridgeActor.ManifestDefinition.DeviceSettings!;
+        Assert.Equal(new[] { "host", "extraApps" }, settings.Select(f => f.Key));
+        var host = settings[0];
         Assert.Equal("host", host.Key);
         Assert.Equal(PluginFieldType.Text, host.Type);
         Assert.False(host.IsSecret);

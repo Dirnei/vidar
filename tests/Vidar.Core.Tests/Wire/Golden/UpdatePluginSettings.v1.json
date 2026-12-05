@@ -1,0 +1,10 @@
+{
+  "pluginId": "shelly",
+  "set": {
+    "token": "abc"
+  },
+  "remove": [
+    "old"
+  ],
+  "enabled": true
+}

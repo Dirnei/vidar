@@ -1,0 +1,16 @@
+{
+  "pluginId": "shelly",
+  "message": {
+    "manifest": "DeviceCommand.v1",
+    "payload": {
+      "deviceId": "7f1c0f6e-4b54-4c62-9a3b-0c5d7f1e2a01",
+      "communicationType": "shelly",
+      "nativeId": "shelly-plug-1",
+      "capabilityKey": "light",
+      "value": {
+        "on": true,
+        "brightness": 50
+      }
+    }
+  }
+}

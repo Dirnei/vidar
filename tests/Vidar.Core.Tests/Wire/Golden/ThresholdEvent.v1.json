@@ -1,0 +1,11 @@
+{
+  "ruleId": "c2d7e8a1-3f4b-4c5d-8e9f-a0b1c2d3e4f5",
+  "ruleName": "Too warm",
+  "eventName": "temperature.high",
+  "deviceId": "7f1c0f6e-4b54-4c62-9a3b-0c5d7f1e2a01",
+  "capabilityKey": "temperature",
+  "currentValue": 27.5,
+  "thresholdValue": 26,
+  "operator": "GreaterThan",
+  "firedAt": "2026-03-04T05:06:07+00:00"
+}

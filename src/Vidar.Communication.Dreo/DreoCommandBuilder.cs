@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Vidar.Core.Wire;
 
 namespace Vidar.Communication.Dreo;
 
@@ -6,7 +7,7 @@ namespace Vidar.Communication.Dreo;
 // the dreo2mqtt sidecar wraps it in {"devicesn","method":"control","params","timestamp"}.
 public static class DreoCommandBuilder
 {
-    public static string? Build(string capabilityKey, object value)
+    public static string? Build(string capabilityKey, CapabilityValue value)
     {
         object? param = capabilityKey switch
         {
@@ -22,20 +23,20 @@ public static class DreoCommandBuilder
         return param is null ? null : JsonSerializer.Serialize(param);
     }
 
-    private static object? BuildLight(object value)
+    private static object? BuildLight(CapabilityValue value)
     {
         // The API sends a light command as an object of fields; only the fields present are set.
         // The scalar branches below are no longer reachable through it.
-        if (value is IReadOnlyDictionary<string, object> fields)
+        if (value.Kind == CapabilityValueKind.Object)
         {
             var result = new Dictionary<string, object>();
-            if (fields.TryGetValue("on", out var on) && on is bool lightOn) result["lighton"] = lightOn;
-            if (fields.TryGetValue("brightness", out var br) && br is double or long or int)
-                result["brightness"] = Math.Clamp(ToInt(br), 1, 100);
+            if (value.TryGetField("on", out var on) && on.TryGetBoolean(out var lightOn)) result["lighton"] = lightOn;
+            if (value.TryGetField("brightness", out var br) && br.AsInt32() is { } percent)
+                result["brightness"] = Math.Clamp(percent, 1, 100);
             return result.Count == 0 ? null : result;
         }
-        if (value is bool b) return new Dictionary<string, object> { ["lighton"] = b };
-        if (value is string s)
+        if (value.TryGetBoolean(out var b)) return new Dictionary<string, object> { ["lighton"] = b };
+        if (value.TryGetText(out var s))
         {
             if (bool.TryParse(s, out var sb)) return new Dictionary<string, object> { ["lighton"] = sb };
             if (double.TryParse(s, out var sd))
@@ -46,20 +47,15 @@ public static class DreoCommandBuilder
         return new Dictionary<string, object> { ["brightness"] = Math.Clamp(ToInt(value), 1, 100) };
     }
 
-    private static bool ToBool(object v) => v switch
+    // A boolean, a text that reads as one, or a number other than zero.
+    private static bool ToBool(CapabilityValue v)
     {
-        bool b => b,
-        string s when bool.TryParse(s, out var b) => b,
-        double d => d != 0,
-        _ => false,
-    };
+        if (v.TryGetBoolean(out var b)) return b;
+        if (v.TryGetText(out var s) && bool.TryParse(s, out var parsed)) return parsed;
+        return v.TryGetNumber(out var d) && d != 0;
+    }
 
-    private static int ToInt(object v) => v switch
-    {
-        double d => (int)Math.Round(d),
-        int i => i,
-        long l => (int)l,
-        string s when int.TryParse(s, out var n) => n,
-        _ => 0,
-    };
+    // A number (rounded), or a text that reads as a whole number; 0 for anything else.
+    private static int ToInt(CapabilityValue v) =>
+        v.AsInt32() ?? (v.TryGetText(out var s) && int.TryParse(s, out var n) ? n : 0);
 }
