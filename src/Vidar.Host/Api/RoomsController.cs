@@ -80,7 +80,7 @@ public sealed class RoomsController : ControllerBase
         // Exclude devices that belong to a group in this room
         var groupedDeviceIds = groups.SelectMany(g => g.DeviceIds).ToHashSet();
         devices = devices.Where(d => !groupedDeviceIds.Contains(d.Id)).ToList();
-        var states = await _stateRepo.GetAllAsync();
+        var states = await _stateRepo.GetByDeviceIdsAsync(devices.Select(d => d.Id));
         var pluginStatuses = await PluginStatusLookup.FetchAsync(_statusActorProvider, _logger);
         var stateMap = states.ToDictionary(s => s.DeviceId);
         var response = devices.Select(d =>
@@ -102,7 +102,7 @@ public sealed class RoomsController : ControllerBase
         if (room == null) return NotFound();
         var groups = await _groupRepo.GetByRoomIdAsync(id);
         var allDevices = await _deviceRepo.GetAllAsync();
-        var allStates = await _stateRepo.GetAllAsync();
+        var allStates = await _stateRepo.GetByDeviceIdsAsync(allDevices.Select(d => d.Id));
         var deviceMap = allDevices.ToDictionary(d => d.Id);
         var stateMap = allStates.ToDictionary(s => s.DeviceId);
         var response = groups.Select(g => BuildGroupResponse(g, room.Name, deviceMap, stateMap)).ToList();

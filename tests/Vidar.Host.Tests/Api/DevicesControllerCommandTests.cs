@@ -278,6 +278,7 @@ public sealed class DevicesControllerFilterTests
     {
         var repo = Substitute.For<IDeviceStateRepository>();
         repo.GetAllAsync().Returns(new List<DeviceState>());
+        repo.GetByDeviceIdsAsync(Arg.Any<IEnumerable<Guid>>()).Returns(new List<DeviceState>());
         return repo;
     }
 

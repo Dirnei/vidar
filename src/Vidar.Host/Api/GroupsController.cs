@@ -46,7 +46,7 @@ public sealed class GroupsController : ControllerBase
     {
         var groups = await _groupRepo.GetAllAsync();
         var allDevices = await _deviceRepo.GetAllAsync();
-        var allStates = await _stateRepo.GetAllAsync();
+        var allStates = await _stateRepo.GetByDeviceIdsAsync(allDevices.Select(d => d.Id));
         var allRooms = await _roomRepo.GetAllAsync();
         var deviceMap = allDevices.ToDictionary(d => d.Id);
         var stateMap = allStates.ToDictionary(s => s.DeviceId);
@@ -68,7 +68,7 @@ public sealed class GroupsController : ControllerBase
         if (group == null) return NotFound();
 
         var allDevices = await _deviceRepo.GetAllAsync();
-        var allStates = await _stateRepo.GetAllAsync();
+        var allStates = await _stateRepo.GetByDeviceIdsAsync(allDevices.Select(d => d.Id));
         var room = await _roomRepo.GetByIdAsync(group.RoomId);
         var deviceMap = allDevices.ToDictionary(d => d.Id);
         var stateMap = allStates.ToDictionary(s => s.DeviceId);

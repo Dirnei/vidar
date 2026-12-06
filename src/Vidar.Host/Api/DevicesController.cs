@@ -72,7 +72,7 @@ public sealed class DevicesController : ControllerBase
         if (roomId is { } room)
             devices = devices.Where(d => d.RoomId == room).ToList();
 
-        var states = await _stateRepo.GetAllAsync();
+        var states = await _stateRepo.GetByDeviceIdsAsync(devices.Select(d => d.Id));
         var rooms = await _roomRepo.GetAllAsync();
         var groups = await _groupRepo.GetAllAsync();
         var pluginStatuses = await GetPluginStatusesAsync();

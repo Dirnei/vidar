@@ -64,6 +64,9 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
   // pure, and StrictMode/concurrent rendering may run them twice.
   const devicesRef = useRef<DeviceHealthSummary[]>([]);
   devicesRef.current = devices;
+  // Ids a value arrived for that the device list did not hold; forgotten every minute, so a
+  // device accepted in another browser still shows up.
+  const unknownRef = useRef<Set<string>>(new Set());
 
   const seed = useCallback(async () => {
     try {
@@ -87,6 +90,7 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     seed();
+    const forget = setInterval(() => unknownRef.current.clear(), 60_000);
     const unsubs = [
       subscribePluginHealth((evt) => {
         setPluginHealth((prev) => ({ ...prev, [evt.pluginId]: { status: evt.status, reason: evt.reason } }));
@@ -99,6 +103,11 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
       // Arriving data is health evidence; it also surfaces devices added after the seed.
       subscribeDeviceState((evt) => {
         if (!devicesRef.current.some((d) => d.id === evt.deviceId)) {
+          // Values also arrive for ids that are no device (controls an integration reports
+          // without their having been accepted). Such an id gets one re-seed, not one per
+          // value: a busy integration would otherwise reload the device list without pause.
+          if (unknownRef.current.has(evt.deviceId)) return;
+          unknownRef.current.add(evt.deviceId);
           scheduleSeed();
           return;
         }
@@ -109,7 +118,10 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
       // Events may have been missed while disconnected — re-sync from the API.
       subscribeSseReconnect(() => scheduleSeed()),
     ];
-    return () => unsubs.forEach((u) => u());
+    return () => {
+      clearInterval(forget);
+      unsubs.forEach((u) => u());
+    };
   }, [seed, scheduleSeed]);
 
   const unreachableDevices = useMemo(() =>
