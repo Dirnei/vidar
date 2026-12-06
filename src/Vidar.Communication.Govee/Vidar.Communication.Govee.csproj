@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <UserSecretsId>dotnet-Vidar.Communication.Govee-7c1e4b52-3d0a-4f6e-8a21-govee00000001</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Akka.Cluster.Hosting" Version="1.5.68" />
+    <PackageReference Include="Akka.Cluster.Tools" Version="1.5.68" />
+    <PackageReference Include="Akka.Hosting" Version="1.5.68" />
+    <PackageReference Include="Akka.Remote.Hosting" Version="1.5.68" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Vidar.Core\Vidar.Core.csproj" />
+  </ItemGroup>
+</Project>

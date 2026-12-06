@@ -285,6 +285,28 @@ services:
       - VIDAR_HOSTNAME=vidar-comm-samsung
       - VIDAR_AKKA_PORT=4068
 
+  vidar-comm-govee:
+    build:
+      context: .
+      dockerfile: src/Vidar.Communication.Govee/Dockerfile
+    depends_on:
+      lighthouse:
+        condition: service_started
+      vidar-host:
+        condition: service_healthy
+    restart: unless-stopped
+    # Govee lamps are controlled over the local network (JSON over UDP) and, with an API key,
+    # through Govee's cloud (outbound HTTPS to openapi.api.govee.com); no sidecar, no EMQX.
+    environment:
+      - VIDAR_CLUSTER_SEED=lighthouse:4053
+      - VIDAR_HOSTNAME=vidar-comm-govee
+      - VIDAR_AKKA_PORT=4071
+    # A lamp sends its answers to UDP port 4002 of whoever asked, whatever the source port was.
+    # The port is fixed by the lamps, so it must be published as exactly this one, and nothing
+    # else on the Docker host may use it.
+    ports:
+      - "4002:4002/udp"
+
   dreo2mqtt:
     build:
       context: ./tools/dreo2mqtt

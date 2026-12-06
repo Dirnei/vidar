@@ -1,0 +1,34 @@
+{
+ "requestId": "q2",
+ "msg": "success",
+ "code": 200,
+ "payload": {
+  "sku": "H60B0",
+  "device": "15:9F:CA:54:01:C6:5A:7E",
+  "capabilities": [
+   {
+    "type": "devices.capabilities.dynamic_scene",
+    "instance": "lightScene",
+    "parameters": {
+     "dataType": "ENUM",
+     "options": [
+      {
+       "name": "Forest",
+       "value": {
+        "paramId": 27868,
+        "id": 17706
+       }
+      },
+      {
+       "name": "Sunrise",
+       "value": {
+        "paramId": 27869,
+        "id": 17707
+       }
+      }
+     ]
+    }
+   }
+  ]
+ }
+}

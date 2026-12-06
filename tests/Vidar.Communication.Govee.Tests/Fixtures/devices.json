@@ -1,0 +1,565 @@
+{
+ "code": 200,
+ "message": "success",
+ "data": [
+  {
+   "sku": "H6199",
+   "device": "2D:98:D0:34:38:39:3F:3C",
+   "deviceName": "Glump",
+   "type": "devices.types.light",
+   "capabilities": [
+    {
+     "type": "devices.capabilities.on_off",
+     "instance": "powerSwitch",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": [
+       {
+        "name": "on",
+        "value": 1
+       },
+       {
+        "name": "off",
+        "value": 0
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.toggle",
+     "instance": "gradientToggle",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": [
+       {
+        "name": "on",
+        "value": 1
+       },
+       {
+        "name": "off",
+        "value": 0
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.range",
+     "instance": "brightness",
+     "parameters": {
+      "unit": "unit.percent",
+      "dataType": "INTEGER",
+      "range": {
+       "min": 1,
+       "max": 100,
+       "precision": 1
+      }
+     }
+    },
+    {
+     "type": "devices.capabilities.segment_color_setting",
+     "instance": "segmentedColorRgb",
+     "parameters": {
+      "dataType": "STRUCT",
+      "fields": [
+       {
+        "fieldName": "segment",
+        "size": {
+         "min": 1,
+         "max": 15
+        },
+        "dataType": "Array",
+        "elementRange": {
+         "min": 0,
+         "max": 14
+        },
+        "elementType": "INTEGER",
+        "required": true
+       },
+       {
+        "fieldName": "rgb",
+        "dataType": "INTEGER",
+        "range": {
+         "min": 0,
+         "max": 16777215,
+         "precision": 1
+        },
+        "required": true
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.color_setting",
+     "instance": "colorRgb",
+     "parameters": {
+      "dataType": "INTEGER",
+      "range": {
+       "min": 0,
+       "max": 16777215,
+       "precision": 1
+      }
+     }
+    },
+    {
+     "type": "devices.capabilities.color_setting",
+     "instance": "colorTemperatureK",
+     "parameters": {
+      "dataType": "INTEGER",
+      "range": {
+       "min": 2000,
+       "max": 9000,
+       "precision": 1
+      }
+     }
+    },
+    {
+     "type": "devices.capabilities.dynamic_scene",
+     "instance": "lightScene",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": []
+     }
+    },
+    {
+     "type": "devices.capabilities.dynamic_scene",
+     "instance": "diyScene",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": []
+     }
+    },
+    {
+     "type": "devices.capabilities.dynamic_scene",
+     "instance": "snapshot",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": []
+     }
+    },
+    {
+     "type": "devices.capabilities.toggle",
+     "instance": "dreamViewToggle",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": [
+       {
+        "name": "on",
+        "value": 1
+       },
+       {
+        "name": "off",
+        "value": 0
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "sku": "H60B0",
+   "device": "15:9F:CA:54:01:C6:5A:7E",
+   "deviceName": "Uplighter Floor Lamp",
+   "type": "devices.types.light",
+   "capabilities": [
+    {
+     "type": "devices.capabilities.on_off",
+     "instance": "powerSwitch",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": [
+       {
+        "name": "on",
+        "value": 1
+       },
+       {
+        "name": "off",
+        "value": 0
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.range",
+     "instance": "brightness",
+     "parameters": {
+      "unit": "unit.percent",
+      "dataType": "INTEGER",
+      "range": {
+       "min": 1,
+       "max": 100,
+       "precision": 1
+      }
+     }
+    },
+    {
+     "type": "devices.capabilities.segment_color_setting",
+     "instance": "segmentedBrightness",
+     "parameters": {
+      "dataType": "STRUCT",
+      "fields": [
+       {
+        "fieldName": "segment",
+        "size": {
+         "min": 1,
+         "max": 8
+        },
+        "dataType": "Array",
+        "elementRange": {
+         "min": 0,
+         "max": 7
+        },
+        "elementType": "INTEGER",
+        "required": true
+       },
+       {
+        "fieldName": "brightness",
+        "dataType": "INTEGER",
+        "range": {
+         "min": 0,
+         "max": 100,
+         "precision": 1
+        },
+        "required": true
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.segment_color_setting",
+     "instance": "segmentedColorRgb",
+     "parameters": {
+      "dataType": "STRUCT",
+      "fields": [
+       {
+        "fieldName": "segment",
+        "size": {
+         "min": 1,
+         "max": 8
+        },
+        "dataType": "Array",
+        "elementRange": {
+         "min": 0,
+         "max": 7
+        },
+        "elementType": "INTEGER",
+        "required": true
+       },
+       {
+        "fieldName": "rgb",
+        "dataType": "INTEGER",
+        "range": {
+         "min": 0,
+         "max": 16777215,
+         "precision": 1
+        },
+        "required": true
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.color_setting",
+     "instance": "colorRgb",
+     "parameters": {
+      "dataType": "INTEGER",
+      "range": {
+       "min": 0,
+       "max": 16777215,
+       "precision": 1
+      }
+     }
+    },
+    {
+     "type": "devices.capabilities.color_setting",
+     "instance": "colorTemperatureK",
+     "parameters": {
+      "dataType": "INTEGER",
+      "range": {
+       "min": 2700,
+       "max": 6500,
+       "precision": 1
+      }
+     }
+    },
+    {
+     "type": "devices.capabilities.dynamic_scene",
+     "instance": "lightScene",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": []
+     }
+    },
+    {
+     "type": "devices.capabilities.dynamic_scene",
+     "instance": "diyScene",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": []
+     }
+    },
+    {
+     "type": "devices.capabilities.dynamic_scene",
+     "instance": "snapshot",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": []
+     }
+    },
+    {
+     "type": "devices.capabilities.toggle",
+     "instance": "dreamViewToggle",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": [
+       {
+        "name": "on",
+        "value": 1
+       },
+       {
+        "name": "off",
+        "value": 0
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.toggle",
+     "instance": "rippleLightToggle",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": [
+       {
+        "name": "on",
+        "value": 1
+       },
+       {
+        "name": "off",
+        "value": 0
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.toggle",
+     "instance": "sideLightToggle",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": [
+       {
+        "name": "on",
+        "value": 1
+       },
+       {
+        "name": "off",
+        "value": 0
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.toggle",
+     "instance": "bottomLightToggle",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": [
+       {
+        "name": "on",
+        "value": 1
+       },
+       {
+        "name": "off",
+        "value": 0
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "sku": "H6076",
+   "device": "2F:9A:CB:54:06:46:4C:19",
+   "deviceName": "Floor Lamp Basic",
+   "type": "devices.types.light",
+   "capabilities": [
+    {
+     "type": "devices.capabilities.on_off",
+     "instance": "powerSwitch",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": [
+       {
+        "name": "on",
+        "value": 1
+       },
+       {
+        "name": "off",
+        "value": 0
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.toggle",
+     "instance": "gradientToggle",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": [
+       {
+        "name": "on",
+        "value": 1
+       },
+       {
+        "name": "off",
+        "value": 0
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.range",
+     "instance": "brightness",
+     "parameters": {
+      "unit": "unit.percent",
+      "dataType": "INTEGER",
+      "range": {
+       "min": 1,
+       "max": 100,
+       "precision": 1
+      }
+     }
+    },
+    {
+     "type": "devices.capabilities.segment_color_setting",
+     "instance": "segmentedBrightness",
+     "parameters": {
+      "dataType": "STRUCT",
+      "fields": [
+       {
+        "fieldName": "segment",
+        "size": {
+         "min": 1,
+         "max": 7
+        },
+        "dataType": "Array",
+        "elementRange": {
+         "min": 0,
+         "max": 14
+        },
+        "elementType": "INTEGER",
+        "required": true
+       },
+       {
+        "fieldName": "brightness",
+        "dataType": "INTEGER",
+        "range": {
+         "min": 0,
+         "max": 100,
+         "precision": 1
+        },
+        "required": true
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.segment_color_setting",
+     "instance": "segmentedColorRgb",
+     "parameters": {
+      "dataType": "STRUCT",
+      "fields": [
+       {
+        "fieldName": "segment",
+        "size": {
+         "min": 1,
+         "max": 7
+        },
+        "dataType": "Array",
+        "elementRange": {
+         "min": 0,
+         "max": 14
+        },
+        "elementType": "INTEGER",
+        "required": true
+       },
+       {
+        "fieldName": "rgb",
+        "dataType": "INTEGER",
+        "range": {
+         "min": 0,
+         "max": 16777215,
+         "precision": 1
+        },
+        "required": true
+       }
+      ]
+     }
+    },
+    {
+     "type": "devices.capabilities.color_setting",
+     "instance": "colorRgb",
+     "parameters": {
+      "dataType": "INTEGER",
+      "range": {
+       "min": 0,
+       "max": 16777215,
+       "precision": 1
+      }
+     }
+    },
+    {
+     "type": "devices.capabilities.color_setting",
+     "instance": "colorTemperatureK",
+     "parameters": {
+      "dataType": "INTEGER",
+      "range": {
+       "min": 2200,
+       "max": 6500,
+       "precision": 1
+      }
+     }
+    },
+    {
+     "type": "devices.capabilities.dynamic_scene",
+     "instance": "lightScene",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": []
+     }
+    },
+    {
+     "type": "devices.capabilities.dynamic_scene",
+     "instance": "diyScene",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": []
+     }
+    },
+    {
+     "type": "devices.capabilities.dynamic_scene",
+     "instance": "snapshot",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": []
+     }
+    },
+    {
+     "type": "devices.capabilities.toggle",
+     "instance": "dreamViewToggle",
+     "parameters": {
+      "dataType": "ENUM",
+      "options": [
+       {
+        "name": "on",
+        "value": 1
+       },
+       {
+        "name": "off",
+        "value": 0
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

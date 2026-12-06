@@ -10,6 +10,7 @@
     <Project Path="src/Vidar.Communication.Loxone/Vidar.Communication.Loxone.csproj" />
     <Project Path="src/Vidar.Communication.Spotify/Vidar.Communication.Spotify.csproj" />
     <Project Path="src/Vidar.Communication.Samsung/Vidar.Communication.Samsung.csproj" />
+    <Project Path="src/Vidar.Communication.Govee/Vidar.Communication.Govee.csproj" />
     <Project Path="src/Vidar.Communication.E3dc/Vidar.Communication.E3dc.csproj" />
     <Project Path="src/Vidar.Communication.Ecowitt/Vidar.Communication.Ecowitt.csproj" />
     <Project Path="src/Vidar.Communication.Zigbee2Mqtt/Vidar.Communication.Zigbee2Mqtt.csproj" />
@@ -23,6 +24,7 @@
     <Project Path="tests/Vidar.Communication.Loxone.Tests/Vidar.Communication.Loxone.Tests.csproj" />
     <Project Path="tests/Vidar.Communication.Spotify.Tests/Vidar.Communication.Spotify.Tests.csproj" />
     <Project Path="tests/Vidar.Communication.Samsung.Tests/Vidar.Communication.Samsung.Tests.csproj" />
+    <Project Path="tests/Vidar.Communication.Govee.Tests/Vidar.Communication.Govee.Tests.csproj" />
     <Project Path="tests/Vidar.Communication.E3dc.Tests/Vidar.Communication.E3dc.Tests.csproj" />
     <Project Path="tests/Vidar.Communication.Ecowitt.Tests/Vidar.Communication.Ecowitt.Tests.csproj" />
     <Project Path="tests/Vidar.Communication.HomeConnect.Tests/Vidar.Communication.HomeConnect.Tests.csproj" />
