@@ -22,6 +22,7 @@ public static class DeviceClasses
     public const string Appliance = "appliance";
     public const string EnergySystem = "energy_system";
     public const string WeatherStation = "weather_station";
+    public const string Vehicle = "vehicle";
     public const string NetworkSwitch = "network_switch";
     public const string NetworkRouter = "network_router";
     public const string NetworkAccessPoint = "network_access_point";

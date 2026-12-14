@@ -19,6 +19,7 @@ public sealed class SseManagerActor : ReceiveActor
         Receive<DeviceStateChanged>(Broadcast);
         Receive<PluginHealthChanged>(Broadcast);
         Receive<DeviceHealthChanged>(Broadcast);
+        Receive<EnergySummaryChanged>(Broadcast);
         Receive<RegisterSseClient>(msg => _clients.Add(msg.Channel));
         Receive<UnregisterSseClient>(msg => { _clients.Remove(msg.Channel); msg.Channel.Writer.TryComplete(); });
     }
@@ -34,5 +35,6 @@ public sealed class SseManagerActor : ReceiveActor
         mediator.Tell(new Subscribe("device-state-changes", Self));
         mediator.Tell(new Subscribe("plugin-health-changes", Self));
         mediator.Tell(new Subscribe("device-health-changes", Self));
+        mediator.Tell(new Subscribe(EnergyAdvisorActor.ChangesTopic, Self));
     }
 }

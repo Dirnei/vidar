@@ -67,4 +67,18 @@ public static class CapabilityTypes
     public const string EnergyPrefix = "energy.";
 
     public const string WeatherPrefix = "weather.";
+
+    // A vehicle's charging values, whatever integration it comes from. The charging current
+    // declares the Min and Max the vehicle accepts.
+    public const string VehicleBatteryLevel = "vehicle.battery_level";
+    public const string VehicleRange = "vehicle.range";
+    public const string VehicleCharging = "vehicle.charging";
+    public const string VehicleChargePower = "vehicle.charge_power";
+    public const string VehicleChargeCurrent = "vehicle.charge_current";
+    public const string VehicleChargeLimit = "vehicle.charge_limit";
+    public const string VehiclePluggedIn = "vehicle.plugged_in";
+    public const string VehicleAtHome = "vehicle.at_home";
+    public const string VehicleLocked = "vehicle.locked";
+    public const string VehicleInsideTemperature = "vehicle.inside_temperature";
+    public const string VehiclePrefix = "vehicle.";
 }

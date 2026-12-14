@@ -29,7 +29,7 @@ public static class DeviceHealthJoin
         return (Online, null);
     }
 
-    private static bool IsUnhealthy(string status) =>
+    public static bool IsUnhealthy(string status) =>
         status is "error" or "stopped" or AwaitingAuth or ApplicationStatusActor.UnreachableStatus;
 
     private static string FallbackReason(string status) =>

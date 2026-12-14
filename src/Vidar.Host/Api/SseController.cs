@@ -55,6 +55,11 @@ public sealed class SseController : ControllerBase
                         online = d.Online,
                         reason = d.Reason
                     })),
+                    // Carries no figures: the client reloads the summary when it hears this.
+                    EnergySummaryChanged e => ("energy-summary-changed", JsonSerializer.Serialize(new
+                    {
+                        timestamp = e.Timestamp
+                    })),
                     _ => (null, null)
                 };
                 if (eventName is null) continue;

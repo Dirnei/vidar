@@ -42,6 +42,8 @@ builder.Services.AddSingleton<IWebhookEventRepository>(new MongoWebhookEventRepo
 builder.Services.AddSingleton<IThresholdRuleRepository>(new MongoThresholdRuleRepository(database));
 builder.Services.AddSingleton<IThresholdEventLogRepository>(new MongoThresholdEventLogRepository(database));
 builder.Services.AddSingleton<IRoomMappingRepository>(new MongoRoomMappingRepository(database));
+// The clock of the energy summary and of "today"; VIDAR_TIMEZONE names the house's zone.
+builder.Services.AddSingleton(Vidar.Host.Energy.HouseTime.FromEnvironment());
 builder.Services.AddControllers()
     .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 
@@ -99,6 +101,10 @@ builder.Services.AddAkka("vidar", (configBuilder, sp) =>
             webhookRegistryProxy.Tell(new SetWebhookDependencies(webhookSseActor, webhookEventRepo), ActorRefs.Nobody);
             var appStatusActor = system.ActorOf(ApplicationStatusActor.Props(), "application-status");
             registry.Register<ApplicationStatusActor>(appStatusActor);
+            var energyAdvisor = system.ActorOf(
+                EnergyAdvisorActor.Props(deviceRepo, stateRepo, appStatusActor, time: sp.GetRequiredService<TimeProvider>()),
+                "energy-advisor");
+            registry.Register<EnergyAdvisorActor>(energyAdvisor);
             system.ActorOf(
                 WebhookPayloadCleanupActor.Props(webhookPayloads, webhookRetention, TimeSpan.FromHours(1)),
                 "webhook-payload-cleanup");

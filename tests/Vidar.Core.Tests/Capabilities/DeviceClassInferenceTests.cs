@@ -98,6 +98,13 @@ public sealed class DeviceClassInferenceTests
     public void WeatherStation() => Assert.Equal(DeviceClasses.WeatherStation,
         Infer(Cap("outdoorTemperature", UnitType.Celsius), Cap("windSpeed", UnitType.KilometersPerHour), Cap("rainRate", UnitType.Millimeters)));
 
+    [Fact]
+    public void Vehicle_FromDeclaredTypes() => Assert.Equal(DeviceClasses.Vehicle,
+        Infer(
+            new CapabilityDescriptor { Key = "charging", Label = "Charging", Unit = UnitType.OnOff, Commandable = true, Type = CapabilityTypes.VehicleCharging },
+            new CapabilityDescriptor { Key = "charge_amps", Label = "Charging current", Unit = UnitType.Number, Commandable = true, Min = 5, Max = 48, Type = CapabilityTypes.VehicleChargeCurrent },
+            new CapabilityDescriptor { Key = "sentry", Label = "Sentry", Unit = UnitType.OnOff, Commandable = true, Type = CapabilityTypes.Switch }));
+
     [Fact] public void Unknown_WhenNothingMatches() => Assert.Equal(DeviceClasses.Unknown, Infer(Cap("mystery", UnitType.Number)));
 
     [Fact] public void Unknown_WhenEmpty() => Assert.Equal(DeviceClasses.Unknown, Infer());

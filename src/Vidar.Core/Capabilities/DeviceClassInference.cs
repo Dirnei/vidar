@@ -18,6 +18,7 @@ public static class DeviceClassInference
         if (Has(CapabilityTypes.CameraSnapshot)) return DeviceClasses.Camera;
         if (HasPrefix(CapabilityTypes.VacuumPrefix)) return DeviceClasses.Vacuum;
         if (HasPrefix(CapabilityTypes.MediaPrefix)) return DeviceClasses.MediaPlayer;
+        if (HasPrefix(CapabilityTypes.VehiclePrefix)) return DeviceClasses.Vehicle;
         if (Has(CapabilityTypes.ClimateTargetTemperature)) return DeviceClasses.Climate;
         if (Has(CapabilityTypes.Fan) || HasPrefix(CapabilityTypes.FanPrefix)) return DeviceClasses.Fan;
         if (Has(CapabilityTypes.Light)) return DeviceClasses.Light;

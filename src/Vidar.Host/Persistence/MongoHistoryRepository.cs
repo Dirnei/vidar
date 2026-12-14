@@ -50,6 +50,17 @@ public sealed class MongoHistoryRepository : IHistoryRepository
             .ToListAsync();
     }
 
+    public async Task<List<StateHistoryEntry>> GetStateSeriesAsync(
+        Guid deviceId, IReadOnlyCollection<string> capabilities, DateTime from, DateTime to)
+    {
+        var filter = Builders<StateHistoryEntry>.Filter.Eq(e => e.DeviceId, deviceId)
+            & Builders<StateHistoryEntry>.Filter.Gte(e => e.Timestamp, from)
+            & Builders<StateHistoryEntry>.Filter.Lt(e => e.Timestamp, to)
+            & Builders<StateHistoryEntry>.Filter.In(e => e.Capability, capabilities);
+
+        return await _stateCollection.Find(filter).ToListAsync();
+    }
+
     public async Task<List<CommandHistoryEntry>> GetCommandHistoryAsync(
         Guid deviceId, int skip = 0, int limit = 20, DateTime? from = null, DateTime? to = null)
     {
