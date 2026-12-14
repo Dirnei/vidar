@@ -95,6 +95,21 @@ public sealed class E3dcStateMapperTests
     }
 
     [Fact]
+    public void MapSnapshot_RoundsPercentagesToOneDecimal()
+    {
+        var snapshot = new EmsPowerSnapshot(
+            PvWatts: 0, BatteryWatts: 0, GridWatts: 1243,
+            HomeWatts: 1243, AdditionalWatts: 0,
+            Soc: 0f, Autarky: BitConverter.UInt32BitsToSingle(0x00000258),
+            SelfConsumption: BitConverter.UInt32BitsToSingle(0x42c7fffb));
+
+        var updates = E3dcStateMapper.MapSnapshot(_deviceId, snapshot);
+
+        Assert.Equal(0.0, (double)updates.First(u => u.CapabilityKey == "autarky").Value.ToObject()!);
+        Assert.Equal(100.0, (double)updates.First(u => u.CapabilityKey == "selfConsumption").Value.ToObject()!);
+    }
+
+    [Fact]
     public void MapSnapshot_AllUpdatesHaveCorrectDeviceId()
     {
         var snapshot = new EmsPowerSnapshot(
