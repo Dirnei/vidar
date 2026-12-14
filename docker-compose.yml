@@ -1,3 +1,6 @@
+# MongoDB and the EMQX broker are in the profile "infra". With COMPOSE_PROFILES=infra in .env
+# (local development) the stack brings its own; without it they are expected elsewhere, at
+# the addresses in MONGO_URI, EMQX_HOST and EMQX_PORT.
 services:
   lighthouse:
     image: petabridge/lighthouse:latest
@@ -18,14 +21,19 @@ services:
     ports:
       - "5280:8080"
     depends_on:
-      - mongodb
-      - emqx
-      - lighthouse
+      mongodb:
+        condition: service_started
+        required: false
+      emqx:
+        condition: service_started
+        required: false
+      lighthouse:
+        condition: service_started
     restart: unless-stopped
     environment:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-host
-      - VIDAR_MONGO_CONNECTION=mongodb://mongodb:27017
+      - VIDAR_MONGO_CONNECTION=${MONGO_URI:-mongodb://mongodb:27017}
       - VIDAR_MONGO_DATABASE=vidar
       # Command validation: enforce (default) rejects a command that does not match its
       # capability with 400; warn logs the violation and forwards the command unchanged.
@@ -75,10 +83,6 @@ services:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-unifi
       - VIDAR_AKKA_PORT=4056
-      - VIDAR_UNIFI_HOST=${UNIFI_HOST}
-      - VIDAR_UNIFI_API_KEY=${UNIFI_API_KEY}
-      - VIDAR_UNIFI_SITE_ID=${UNIFI_SITE_ID:-default}
-      - VIDAR_UNIFI_POLL_INTERVAL=30
       - VIDAR_HOST_URL=http://vidar-host:8080
 
   vidar-comm-homeconnect:
@@ -114,8 +118,11 @@ services:
       context: .
       dockerfile: src/Vidar.Communication.Ecowitt/Dockerfile
     depends_on:
-      - lighthouse
-      - emqx
+      lighthouse:
+        condition: service_started
+      emqx:
+        condition: service_started
+        required: false
     env_file:
       - .env
     restart: unless-stopped
@@ -133,6 +140,7 @@ services:
         condition: service_started
       emqx:
         condition: service_started
+        required: false
       vidar-host:
         condition: service_healthy
     restart: unless-stopped
@@ -142,24 +150,28 @@ services:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-dyson
       - VIDAR_AKKA_PORT=4059
-      - VIDAR_MQTT_HOST=emqx
-      - VIDAR_MQTT_PORT=1883
+      - VIDAR_MQTT_HOST=${EMQX_HOST:-emqx}
+      - VIDAR_MQTT_PORT=${EMQX_PORT:-1883}
       - VIDAR_DYSON_BASE_TOPIC=dyson2mqtt
 
   dyson2mqtt:
     build:
       context: ./tools/dyson2mqtt
     depends_on:
-      - emqx
-      - mongodb
+      emqx:
+        condition: service_started
+        required: false
+      mongodb:
+        condition: service_started
+        required: false
     # Standalone Dyson cloud (AWS IoT) -> MQTT bridge, like zigbee2mqtt. Reads the account
     # token + device list from Mongo (populated by Vidar onboarding) and republishes device
     # state to the broker under dyson2mqtt/<serial>. Broker is fully configurable via env.
     environment:
-      - MQTT_HOST=emqx
-      - MQTT_PORT=1883
+      - MQTT_HOST=${EMQX_HOST:-emqx}
+      - MQTT_PORT=${EMQX_PORT:-1883}
       - MQTT_BASE_TOPIC=dyson2mqtt
-      - MONGO_URI=mongodb://mongodb:27017
+      - MONGO_URI=${MONGO_URI:-mongodb://mongodb:27017}
       - MONGO_DB=vidar
     restart: unless-stopped
 
@@ -172,6 +184,7 @@ services:
         condition: service_started
       emqx:
         condition: service_started
+        required: false
       vidar-host:
         condition: service_healthy
     restart: unless-stopped
@@ -182,8 +195,8 @@ services:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-roborock
       - VIDAR_AKKA_PORT=4060
-      - VIDAR_MQTT_HOST=emqx
-      - VIDAR_MQTT_PORT=1883
+      - VIDAR_MQTT_HOST=${EMQX_HOST:-emqx}
+      - VIDAR_MQTT_PORT=${EMQX_PORT:-1883}
       - VIDAR_ROBOROCK_BASE_TOPIC=roborock2mqtt
       - ROBOROCK2MQTT_URL=http://roborock2mqtt:8895
 
@@ -191,18 +204,22 @@ services:
     build:
       context: ./tools/roborock2mqtt
     depends_on:
-      - emqx
-      - mongodb
+      emqx:
+        condition: service_started
+        required: false
+      mongodb:
+        condition: service_started
+        required: false
     # Standalone Roborock account -> MQTT bridge, like dyson2mqtt. Reads account creds + device
     # manifest from Mongo (populated by Vidar onboarding) and republishes device state to the
     # broker under roborock2mqtt/<duid>. ROBOROCK_ONBOARD_HTTP=1 also serves the onboarding
     # auth endpoints the vidar-comm-roborock worker calls at http://roborock2mqtt:8895
     # (see ROBOROCK2MQTT_URL there).
     environment:
-      - MQTT_HOST=emqx
-      - MQTT_PORT=1883
+      - MQTT_HOST=${EMQX_HOST:-emqx}
+      - MQTT_PORT=${EMQX_PORT:-1883}
       - MQTT_BASE_TOPIC=roborock2mqtt
-      - MONGO_URI=mongodb://mongodb:27017
+      - MONGO_URI=${MONGO_URI:-mongodb://mongodb:27017}
       - MONGO_DB=vidar
       - ROBOROCK_ONBOARD_HTTP=1
     restart: unless-stopped
@@ -233,6 +250,7 @@ services:
         condition: service_started
       emqx:
         condition: service_started
+        required: false
       vidar-host:
         condition: service_healthy
     restart: unless-stopped
@@ -243,8 +261,8 @@ services:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-dreo
       - VIDAR_AKKA_PORT=4063
-      - VIDAR_MQTT_HOST=emqx
-      - VIDAR_MQTT_PORT=1883
+      - VIDAR_MQTT_HOST=${EMQX_HOST:-emqx}
+      - VIDAR_MQTT_PORT=${EMQX_PORT:-1883}
       - VIDAR_DREO_BASE_TOPIC=dreo2mqtt
       - DREO2MQTT_URL=http://dreo2mqtt:8896
 
@@ -311,17 +329,21 @@ services:
     build:
       context: ./tools/dreo2mqtt
     depends_on:
-      - emqx
-      - mongodb
+      emqx:
+        condition: service_started
+        required: false
+      mongodb:
+        condition: service_started
+        required: false
     # Standalone Dreo cloud (WebSocket) -> MQTT bridge, like dyson2mqtt. Reads the account
     # token + device manifest from Mongo (populated by Vidar onboarding) and republishes each
     # fan's state to dreo2mqtt/<serial>. DREO_ONBOARD_HTTP=1 also serves the onboarding auth
     # endpoint the vidar-comm-dreo worker calls at http://dreo2mqtt:8896 (see DREO2MQTT_URL there).
     environment:
-      - MQTT_HOST=emqx
-      - MQTT_PORT=1883
+      - MQTT_HOST=${EMQX_HOST:-emqx}
+      - MQTT_PORT=${EMQX_PORT:-1883}
       - MQTT_BASE_TOPIC=dreo2mqtt
-      - MONGO_URI=mongodb://mongodb:27017
+      - MONGO_URI=${MONGO_URI:-mongodb://mongodb:27017}
       - MONGO_DB=vidar
       - DREO_ONBOARD_HTTP=1
     restart: unless-stopped
@@ -335,6 +357,7 @@ services:
         condition: service_started
       emqx:
         condition: service_started
+        required: false
       vidar-host:
         condition: service_healthy
     restart: unless-stopped
@@ -345,8 +368,8 @@ services:
       - VIDAR_CLUSTER_SEED=lighthouse:4053
       - VIDAR_HOSTNAME=vidar-comm-loxone
       - VIDAR_AKKA_PORT=4064
-      - VIDAR_MQTT_HOST=emqx
-      - VIDAR_MQTT_PORT=1883
+      - VIDAR_MQTT_HOST=${EMQX_HOST:-emqx}
+      - VIDAR_MQTT_PORT=${EMQX_PORT:-1883}
       - VIDAR_LOXONE_BASE_TOPIC=loxone2mqtt
       - LOXONE2MQTT_URL=http://loxone2mqtt:8897
 
@@ -354,18 +377,22 @@ services:
     build:
       context: ./tools/loxone2mqtt
     depends_on:
-      - emqx
-      - mongodb
+      emqx:
+        condition: service_started
+        required: false
+      mongodb:
+        condition: service_started
+        required: false
     # Standalone Loxone Miniserver (local WebSocket) -> MQTT bridge, like dreo2mqtt. Reads the
     # Miniserver credentials + structure from Mongo (populated by Vidar onboarding) and republishes
     # each control's state to loxone2mqtt/<serial>/<uuid>. LOXONE_ONBOARD_HTTP=1 also serves the
     # onboarding endpoint the vidar-comm-loxone worker calls at http://loxone2mqtt:8897
     # (see LOXONE2MQTT_URL there).
     environment:
-      - MQTT_HOST=emqx
-      - MQTT_PORT=1883
+      - MQTT_HOST=${EMQX_HOST:-emqx}
+      - MQTT_PORT=${EMQX_PORT:-1883}
       - MQTT_BASE_TOPIC=loxone2mqtt
-      - MONGO_URI=mongodb://mongodb:27017
+      - MONGO_URI=${MONGO_URI:-mongodb://mongodb:27017}
       - MONGO_DB=vidar
       - LOXONE_ONBOARD_HTTP=1
       - LOXONE_ONBOARD_PORT=8897
@@ -373,6 +400,7 @@ services:
 
   mongodb:
     image: mongo:8
+    profiles: [infra]
     volumes:
       - vidar-mongo-data:/data/db
     ports:
@@ -381,6 +409,7 @@ services:
 
   emqx:
     image: emqx/emqx:latest
+    profiles: [infra]
     volumes:
       - vidar-emqx-data:/opt/emqx/data
     ports:
