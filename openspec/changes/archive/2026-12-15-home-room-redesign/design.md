@@ -163,7 +163,18 @@ This change lands after `capability-model-v2` and `plugin-ui-templates` are arch
 
 No data migration. Rollback at any step is a revert of that step's commits.
 
+## Implementation notes
+
+Found while building; each differs from what is written above or in the specs.
+
+- **Running kinds are media, vacuum and fan only.** The home-overview spec also names a printer printing and a vehicle charging. No semantic capability type says either, so the summary cannot derive them without reading integration-specific keys. They need a type each (for example `printer.state`, `vehicle.charging`) before the tile can show them. Open: add the types, or drop the two from the spec.
+- **A weather station is not a room thermometer.** A device with any `weather.*` capability is left out of the room's temperature and humidity; its first `temperature` capability is the outdoor temperature. A station's indoor sensor is therefore not counted for its room: its two temperatures share one type and cannot be told apart by type.
+- **Icons are Lucide** (`lucide-react`, tree-shaken per icon). It has no robot vacuum; a vacuum uses the generic dot.
+- **Palette changes from the table in decision 7**, made to reach 4.5:1: muted text on lit is `#54493F`, heating on lit is `#B0480A`, the pending band is 40 % on gray and 50 % on lit, and captions and zone labels use the full text tone because they sit over the fill. On a lit card the value is in the text tone and only the icon carries the accent. Measured ratios are in `frontend/README.md`.
+- **All devices keeps its faceted filter panel** (room, capability, protocol, status with counts) instead of the filter pills of the mockup: it already works with the `?status=Unreachable` link and filters by more than a pill row could.
+- **`/api/rooms/{id}/devices` does not return grouped devices**, so a room shows a group's card and not its members; no duplication to handle.
+- **Old hue tokens are neutral.** `--accent-blue`, `--accent-green` and `--accent-teal` now resolve to the text tone and `--accent-red` to the problem colour, so plugin cards and not-yet-restyled components stop colouring values by kind without being edited.
+
 ## Open Questions
 
-- The exact icon library (Lucide and Phosphor both fit the stroke style). Does not affect structure; decide when starting group 2.
 - Whether the room's readings row should link each reading to its source device. Not specified; leave unlinked for now.
