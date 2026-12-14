@@ -323,3 +323,72 @@ export interface ThresholdEventPage {
   items: ThresholdEventLog[];
   totalCount: number;
 }
+
+// --- Energy dashboard ---
+
+export type ChargingAdviceKind = 'plug_in' | 'start' | 'raise' | 'reduce' | 'stop';
+
+/** One thing the host suggests doing with a car, given the spare power. */
+export interface ChargingAdvice {
+  deviceId: string;
+  name: string;
+  kind: ChargingAdviceKind;
+  /** The charging current the advice names, or null when it names none. */
+  amps: number | null;
+  /** The house battery is almost full. */
+  urgent: boolean;
+}
+
+/** `GET /api/energy/summary`. Powers are watts. Without an energy system everything but `available` and `advice` is null. */
+export interface EnergySummary {
+  available: boolean;
+  energySystemId?: string | null;
+  solarW?: number | null;
+  houseW?: number | null;
+  consumptionW?: number | null;
+  /** Above zero while the battery charges. */
+  batteryW?: number | null;
+  batteryLevel?: number | null;
+  /** Above zero while buying, below zero while feeding in. */
+  gridW?: number | null;
+  spareW?: number | null;
+  toBatteryW?: number | null;
+  toGridW?: number | null;
+  fromGridW?: number | null;
+  fromBatteryW?: number | null;
+  /** 0 to 16. */
+  spareAmps?: number | null;
+  /** Held for five minutes by the host; drives the green glow. */
+  enough?: boolean | null;
+  mainSource?: 'solar' | 'battery' | 'grid' | null;
+  advice: ChargingAdvice[];
+}
+
+export interface EnergyTodayPoint {
+  t: string;
+  solarW: number | null;
+  consumptionW: number | null;
+}
+
+/**
+ * `GET /api/energy/today`: fifteen-minute averages since local midnight, as UTC instants. The last
+ * point is the interval still in progress. Without an energy system every value is null.
+ */
+export interface EnergyToday {
+  intervalMinutes: number;
+  start: string;
+  producedKwh: number;
+  points: EnergyTodayPoint[];
+}
+
+// --- Calendar ---
+
+/** One occurrence from a calendar's `events` resource. All-day events carry dates, `end` exclusive; `location` is left out when there is none. */
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  location?: string | null;
+}

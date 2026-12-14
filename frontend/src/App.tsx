@@ -8,7 +8,9 @@ import { Layout } from './components/Layout';
 // Route-level code splitting: only the shell + the landing page are in the initial
 // bundle. Detail pages (which pull in the heavy device cards) and the Applications
 // page load on demand.
-const RoomsPage = lazy(() => import('./pages/RoomsPage').then((m) => ({ default: m.RoomsPage })));
+const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const RoomPage = lazy(() => import('./pages/RoomPage').then((m) => ({ default: m.RoomPage })));
 const DevicesPage = lazy(() => import('./pages/DevicesPage').then((m) => ({ default: m.DevicesPage })));
 const DeviceDetailPage = lazy(() => import('./pages/DeviceDetailPage').then((m) => ({ default: m.DeviceDetailPage })));
 const GroupDetailPage = lazy(() => import('./pages/GroupDetailPage').then((m) => ({ default: m.GroupDetailPage })));
@@ -20,7 +22,7 @@ const ThresholdRulesPage = lazy(() => import('./pages/ThresholdRulesPage').then(
 function PageFallback() {
   return (
     <div className="main-inner">
-      <div style={{ color: 'var(--text-muted)', padding: 24, fontFamily: 'var(--font-body)' }}>Loading…</div>
+      <div className="page-loading">Loading…</div>
     </div>
   );
 }
@@ -33,7 +35,9 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<Layout />}>
-            <Route index element={<Suspense fallback={<PageFallback />}><RoomsPage /></Suspense>} />
+            <Route index element={<Suspense fallback={<PageFallback />}><HomePage /></Suspense>} />
+            <Route path="dashboard" element={<Suspense fallback={<PageFallback />}><DashboardPage /></Suspense>} />
+            <Route path="rooms/:id" element={<Suspense fallback={<PageFallback />}><RoomPage /></Suspense>} />
             <Route path="devices" element={<Suspense fallback={<PageFallback />}><DevicesPage /></Suspense>} />
             <Route path="devices/:id" element={<Suspense fallback={<PageFallback />}><DeviceDetailPage /></Suspense>} />
             <Route path="groups/:id" element={<Suspense fallback={<PageFallback />}><GroupDetailPage /></Suspense>} />

@@ -292,7 +292,7 @@ export function DeviceDetailPage() {
           boxShadow: 'var(--shadow-card)',
         }}>
           <div style={{
-            fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const,
+            fontSize: 10, fontWeight: 600,
             letterSpacing: '0.08em', color: 'var(--accent-primary)', marginBottom: 18,
           }}>
             Edit Device
@@ -377,7 +377,7 @@ export function DeviceDetailPage() {
           display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap',
         }}>
           <span style={{
-            fontSize: 10, fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase',
+            fontSize: 10, fontWeight: 600, letterSpacing: '0.05em',
             color: 'var(--accent-red)', background: 'var(--accent-red-dim)',
             padding: '2px 8px', borderRadius: 'var(--radius-sm)', alignSelf: 'center',
           }}>
@@ -428,14 +428,14 @@ export function DeviceDetailPage() {
           boxShadow: 'var(--shadow-card)', fontFamily: 'monospace',
         }}>
           <div style={{
-            fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const,
+            fontSize: 10, fontWeight: 600,
             letterSpacing: '0.08em', color: 'var(--accent-primary)', marginBottom: 14,
           }}>
             Expert View
           </div>
 
           <div style={{ marginBottom: 16 }}>
-            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6, textTransform: 'uppercase' as const, letterSpacing: '0.06em', fontFamily: 'var(--font-body)' }}>
+            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6, letterSpacing: '0.06em', fontFamily: 'var(--font-body)' }}>
               Capabilities
             </div>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
@@ -444,7 +444,7 @@ export function DeviceDetailPage() {
           </div>
 
           <div style={{ marginBottom: 16 }}>
-            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6, textTransform: 'uppercase' as const, letterSpacing: '0.06em', fontFamily: 'var(--font-body)' }}>
+            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6, letterSpacing: '0.06em', fontFamily: 'var(--font-body)' }}>
               Full State
             </div>
             <pre style={{ fontSize: 11, color: 'var(--text-secondary)', overflow: 'auto', margin: 0 }}>
@@ -454,7 +454,7 @@ export function DeviceDetailPage() {
 
           {device.settings && Object.keys(device.settings).length > 0 && (
             <div>
-              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6, textTransform: 'uppercase' as const, letterSpacing: '0.06em', fontFamily: 'var(--font-body)' }}>
+              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6, letterSpacing: '0.06em', fontFamily: 'var(--font-body)' }}>
                 Settings / Metadata
               </div>
               <pre style={{ fontSize: 11, color: 'var(--text-secondary)', overflow: 'auto', margin: 0 }}>
@@ -473,7 +473,7 @@ export function DeviceDetailPage() {
           boxShadow: 'var(--shadow-card)',
         }}>
           <div style={{
-            fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const,
+            fontSize: 10, fontWeight: 600,
             letterSpacing: '0.08em', color: 'var(--accent-primary)', marginBottom: 14,
             fontFamily: 'var(--font-body)',
           }}>
@@ -580,7 +580,7 @@ function formatHistoryValue(v: unknown): string {
 
 const historyThStyle: React.CSSProperties = {
   padding: '6px 10px', textAlign: 'left' as const, fontSize: 10,
-  fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em',
+  fontWeight: 600, letterSpacing: '0.06em',
   color: 'var(--text-muted)', fontFamily: 'var(--font-body)',
 };
 
@@ -597,8 +597,7 @@ const backBtnStyle: React.CSSProperties = {
 };
 
 const fieldLabelStyle: React.CSSProperties = {
-  fontSize: 11, fontWeight: 600, color: 'var(--text-muted)',
-  textTransform: 'uppercase', letterSpacing: '0.06em',
+  fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', letterSpacing: '0.06em',
 };
 
 const fieldInputStyle: React.CSSProperties = {
@@ -676,7 +675,7 @@ function capAccentColor(cap: string): string {
   switch (cap) {
     case 'switch': case 'dimmer': case 'light': return 'var(--accent-primary)';
     case 'cover': return 'var(--accent-teal)';
-    case 'temperature': return 'var(--accent-red)';
+    case 'temperature': return 'var(--text-primary)';
     case 'motion': return 'var(--accent-green)';
     case 'power': return 'var(--accent-blue)';
     case 'energy': return 'var(--accent-green)';
@@ -685,7 +684,7 @@ function capAccentColor(cap: string): string {
     case 'update': return 'var(--accent-primary)';
     case 'solarProduction': return 'var(--accent-yellow, #f59e0b)';
     case 'gridPower': return 'var(--accent-blue)';
-    case 'consumption': return 'var(--accent-red)';
+    case 'consumption': return 'var(--text-primary)';
     case 'batteryCharge': return 'var(--accent-green)';
     default: return 'var(--accent-primary)';
   }
@@ -1123,7 +1122,7 @@ function renderCapabilityCard(
         <div key={cap.key} style={capCardStyle}>
           <Indicator color={accent} />
           <div style={capLabelStyle}><CapabilityIcon capability="temperature" size={13} />Temperature</div>
-          <div style={capValueStyle(temp != null ? 'var(--accent-red)' : 'var(--text-muted)')}>
+          <div style={capValueStyle(temp != null ? 'var(--text-primary)' : 'var(--text-muted)')}>
             {temp != null ? `${Number(temp).toFixed(1)} °C` : '— °C'}
           </div>
         </div>
@@ -1188,7 +1187,7 @@ function renderCapabilityCard(
           </div>
           {actionValues.length > 0 && (
             <div style={{ marginTop: 12 }}>
-              <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 8 }}>
+              <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 8 }}>
                 Available Actions
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
@@ -1217,7 +1216,7 @@ function renderCapabilityCard(
           <CameraSnapshot deviceId={device.id} />
           {rtspUrl && (
             <div style={{ marginTop: 12 }}>
-              <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 6 }}>
+              <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 6 }}>
                 RTSP Stream
               </div>
               <span
@@ -1269,7 +1268,7 @@ function renderCapabilityCard(
             {watts != null ? `${Math.abs(Math.round(watts))} W` : '— W'}
           </div>
           {watts != null && (
-            <div style={{ fontSize: 12, color: exporting ? 'var(--accent-green)' : 'var(--accent-red)', marginTop: 2, fontWeight: 500 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2, fontWeight: 500 }}>
               {exporting ? 'Exporting' : watts > 0 ? 'Importing' : 'Balanced'}
             </div>
           )}
@@ -1280,9 +1279,9 @@ function renderCapabilityCard(
       const watts = typeof state['consumption'] === 'number' ? (state['consumption'] as number) : null;
       return (
         <div key={cap.key} style={capCardStyle}>
-          <Indicator color="var(--accent-red)" />
+          <Indicator color="var(--text-primary)" />
           <div style={capLabelStyle}><CapabilityIcon capability="consumption" size={13} />Consumption</div>
-          <div style={capValueStyle(watts != null ? 'var(--accent-red)' : 'var(--text-muted)')}>
+          <div style={capValueStyle(watts != null ? 'var(--text-primary)' : 'var(--text-muted)')}>
             {watts != null ? `${Math.round(watts)} W` : '— W'}
           </div>
           {watts != null && watts >= 1000 && (
@@ -1312,7 +1311,7 @@ function renderCapabilityCard(
             </div>
           )}
           {batteryWatts != null && (
-            <div style={{ fontSize: 12, color: charging ? 'var(--accent-green)' : 'var(--accent-red)', marginTop: 6, fontWeight: 500 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 6, fontWeight: 500 }}>
               {charging ? 'Charging' : 'Discharging'} {Math.abs(Math.round(batteryWatts))} W
             </div>
           )}
@@ -1331,7 +1330,7 @@ function renderCapabilityCard(
           </div>
           {ip && (
             <div style={{ marginTop: 10 }}>
-              <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 6 }}>
+              <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 6 }}>
                 IP Address
               </div>
               <span

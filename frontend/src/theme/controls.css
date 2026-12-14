@@ -1,0 +1,633 @@
+/* Home, the room screen and the value controls. Tokens are in global.css.
+   One rule holds for everything here: a card, tile or zone has the same size in every state.
+   State shows as colour, fill and content inside the box, never by growing or scaling. */
+
+/* ---- helpers ---------------------------------------------------------------------------- */
+
+.only-mobile { display: none !important; }
+
+.page-loading {
+  padding: 24px 0;
+  color: var(--text-muted);
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 24px 0;
+  color: var(--text-muted);
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 22px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 16px;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  margin-top: -14px;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.back-link:hover { color: var(--text-primary); }
+
+/* ---- sidebar additions ------------------------------------------------------------------ */
+
+.sidebar-indicator:empty { display: none; }
+.sidebar-indicator { padding: 0 16px 10px; }
+
+.unreachable-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  background: var(--problem-dim);
+  border: 1px solid rgba(255, 158, 140, 0.3);
+  color: var(--problem);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.sidebar-foot {
+  margin-top: auto;
+  padding: 12px 16px 20px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.sidebar-expert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.sidebar-expert[aria-pressed='true'] { color: var(--text-primary); }
+.sidebar-expert-state { margin-left: auto; font-size: 13px; }
+
+.nav-backdrop { display: none; }
+
+/* ---- home ------------------------------------------------------------------------------- */
+
+.home-header,
+.room-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 24px;
+  margin-bottom: 24px;
+}
+
+.home-header-side {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.outdoor {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+}
+
+.outdoor-value {
+  font-size: 30px;
+  font-weight: 300;
+  line-height: 1;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-indicator:empty { display: none !important; }
+.home-indicator { margin-bottom: 16px; }
+.home-manage { margin-top: 20px; }
+
+.room-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.room-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px 20px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.room-tile.lit {
+  background: var(--lit);
+  border-color: var(--lit);
+  box-shadow: var(--shadow-lit);
+  color: var(--on-lit);
+}
+
+.room-tile-name {
+  font-size: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Both rows keep their height when empty, so a quiet room's tile is as tall as a busy one's. */
+.room-tile-temp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+}
+
+.room-tile-temp-value {
+  font-size: 38px;
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.room-tile-icons {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 24px;
+}
+
+.tile-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tile-icon-count { font-size: 14px; font-weight: 600; }
+
+/* The light icon only ever appears on a lit tile. */
+.tile-icon.light { color: var(--light-on-lit); }
+.tile-icon.heat { color: var(--heat); }
+.lit .tile-icon.heat { color: var(--heat-on-lit); }
+.tile-icon.problem { color: var(--problem); }
+.lit .tile-icon.problem { color: var(--problem-on-lit); }
+
+/* ---- room: readings ----------------------------------------------------------------------- */
+
+.readings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin-bottom: 28px;
+}
+
+.reading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.reading-value {
+  font-size: 22px;
+  font-weight: 300;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.reading.heat,
+.reading.heat .reading-value { color: var(--heat); }
+.reading.problem,
+.reading.problem .reading-value { color: var(--problem); }
+
+/* ---- room: the control ---------------------------------------------------------------------- */
+
+.pad-wrap { margin-bottom: 30px; }
+
+.pad {
+  display: grid;
+  gap: 10px;
+  height: 220px;
+  max-width: 560px;
+}
+
+.pad-error {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--problem);
+}
+
+.zone {
+  --fill: var(--text-primary);
+  --fill-opacity: 0.14;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 0;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+  /* A swipe that starts here scrolls the page; the zone slides only after a hold. */
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The finger must land on the zone itself, never on its content: the content is replaced while
+   sliding, and a touch whose target has left the page stops reporting its moves to the zone, so
+   the page would scroll and take the gesture away. */
+.zone > * { pointer-events: none; }
+
+.zone.lit {
+  --fill: var(--light-fill);
+  --fill-opacity: 0.4;
+  background: var(--lit);
+  border-color: var(--lit);
+  box-shadow: var(--shadow-lit);
+  color: var(--on-lit);
+}
+
+.zone.sliding { --fill-opacity: 0.34; cursor: ns-resize; }
+.zone.lit.sliding { --fill-opacity: 0.62; }
+.zone:focus-visible { outline-offset: -4px; }
+
+.zone-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--fill);
+  opacity: var(--fill-opacity);
+  transition: opacity 0.18s ease;
+  pointer-events: none;
+}
+
+.zone-pending {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--pending);
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.zone-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 8px;
+}
+
+.zone-icon { display: inline-flex; color: var(--text-muted); }
+.lit .zone-icon { color: var(--light-on-lit); }
+/* Labels and captions sit over the fill and the pending band, so they keep the full text tone. */
+.zone-label { font-size: 13px; color: var(--text-primary); }
+.lit .zone-pending,
+.lit .vcard-pending { opacity: 0.5; }
+.lit .zone-label { color: var(--on-lit-muted); }
+
+.zone-value {
+  max-width: 100%;
+  font-size: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The lights zone with its scene arrow: the arrow is a button of its own, laid over the zone. */
+.zone-wrap { position: relative; display: grid; min-width: 0; }
+
+.zone-more {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.zone-wrap.lit .zone-more { color: var(--on-lit-muted); }
+.zone-more:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+/* While the zone is a slider it shows only the value. */
+.zone-wrap:has(.zone.sliding) .zone-more { visibility: hidden; }
+
+.scene-dialog { width: 320px; max-width: calc(100vw - 32px); max-height: calc(100vh - 48px); }
+.scene-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+
+.scene-option {
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: 24px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.scene-option:hover { border-color: var(--border-hover); }
+.scene-option.active { background: var(--lit); border-color: var(--lit); color: var(--on-lit); font-weight: 500; }
+
+.zone-big {
+  position: relative;
+  font-size: 42px;
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- the device card ------------------------------------------------------------------------ */
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.vcard {
+  --tone: var(--text-primary);
+  --fill: var(--text-primary);
+  --fill-opacity: 0.14;
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  min-width: 0;
+  height: var(--card-height);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  color: var(--text-primary);
+}
+
+.vcard.on { border-color: var(--border-hover); }
+.vcard.off { --tone: var(--text-muted); }
+.vcard.problem { --tone: var(--problem); }
+
+.vcard.lit {
+  --tone: var(--light-on-lit);
+  --fill: var(--light-fill);
+  --fill-opacity: 0.5;
+  background: var(--lit);
+  border-color: var(--lit);
+  box-shadow: var(--shadow-lit);
+  color: var(--on-lit);
+}
+
+/* Last-known values of a device that cannot be reached never look live. */
+.vcard.unreachable { --tone: var(--problem); }
+.vcard.unreachable .vcard-value { font-size: 14px; font-weight: 500; }
+.vcard.unreachable .vcard-icon,
+.vcard.unreachable .vcard-text { opacity: 0.5; }
+
+.vcard-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--fill);
+  opacity: var(--fill-opacity);
+  pointer-events: none;
+}
+
+.vcard-pending {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--pending);
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.vcard-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 18px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  /* Sideways is the card's; up and down stays the page's. */
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.vcard-main.is-static { cursor: default; }
+.vcard-main:focus-visible { outline-offset: -4px; }
+.vcard-main:has(+ .vcard-more) { padding-right: 4px; }
+
+.vcard-icon { display: inline-flex; flex-shrink: 0; color: var(--tone); }
+
+.vcard-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.vcard-name {
+  font-size: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcard-caption {
+  font-size: 13px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lit .vcard-caption { color: var(--on-lit-muted); }
+/* On warm white the accent is for the icon; the value is text and takes the text tone. */
+.vcard.lit .vcard-value { color: var(--on-lit); }
+.vcard-caption.is-problem { color: var(--problem); }
+.lit .vcard-caption.is-problem { color: var(--problem-on-lit); }
+
+.vcard-value {
+  flex-shrink: 0;
+  font-size: 20px;
+  font-weight: 300;
+  white-space: nowrap;
+  color: var(--tone);
+  font-variant-numeric: tabular-nums;
+}
+
+.vcard-more {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.lit .vcard-more { color: var(--on-lit-muted); }
+.vcard-more:focus-visible { outline-offset: -4px; }
+
+/* A card that offers one thing to do says so in a pill; the whole card is the button. */
+.vcard-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 17px;
+  background: var(--lit);
+  color: var(--on-lit);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.vcard-caption.is-muted { color: var(--text-muted); }
+
+.vcard-main:hover { background: color-mix(in srgb, var(--text-primary) 4%, transparent); }
+.vcard-main.is-static:hover { background: none; }
+
+.setup-section { margin-bottom: 30px; }
+
+.section-heading {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+/* ---- panels and tables (the configuration views) ---------------------------------------------- */
+
+.panel {
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+/* A wide table scrolls inside its panel; the page itself never scrolls sideways. */
+.panel-scroll { overflow-x: auto; }
+
+/* ---- phone ---------------------------------------------------------------------------------- */
+
+@media (max-width: 768px) {
+  .only-mobile { display: flex !important; }
+  .only-desktop { display: none !important; }
+
+  .nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: rgba(20, 21, 24, 0.6);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+  }
+
+  .nav-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .mobile-bar {
+    padding: 12px 16px 0;
+  }
+
+  .home-header,
+  .room-header { margin-bottom: 18px; }
+  .home-header-side { gap: 12px; }
+  .outdoor-value { font-size: 26px; }
+
+  .room-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .room-tile { padding: 16px 16px 14px; }
+  .room-tile-temp { height: 34px; }
+  .room-tile-temp-value { font-size: 34px; }
+  .room-tile-icons { gap: 10px; }
+
+  .pad { max-width: none; }
+  .card-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .back-link { margin-top: -6px; }
+  .home-manage { align-items: center; justify-content: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zone-fill,
+  .sidebar,
+  .nav-backdrop { transition: none; }
+}

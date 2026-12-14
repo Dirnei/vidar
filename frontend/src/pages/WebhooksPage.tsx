@@ -67,7 +67,6 @@ const sectionLabelStyle: React.CSSProperties = {
   fontSize: 11,
   fontWeight: 600,
   color: 'var(--text-muted)',
-  textTransform: 'uppercase',
   letterSpacing: '0.08em',
   marginBottom: 12,
   marginTop: 28,
@@ -467,7 +466,6 @@ function EventHistoryTable({
             fontSize: 11,
             fontWeight: 600,
             color: 'var(--text-muted)',
-            textTransform: 'uppercase',
             letterSpacing: '0.06em',
           }}>
             <div>Received</div>

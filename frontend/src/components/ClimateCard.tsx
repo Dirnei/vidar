@@ -32,8 +32,7 @@ const cardStyle: React.CSSProperties = {
 };
 
 const sectionLabelStyle: React.CSSProperties = {
-  fontSize: 11, fontWeight: 600, color: 'var(--text-muted)',
-  textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 8,
+  fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', letterSpacing: '0.07em', marginBottom: 8,
 };
 
 const dividerStyle: React.CSSProperties = { height: 1, background: 'var(--border-subtle)', margin: '18px 0' };
@@ -83,7 +82,7 @@ export function ClimateCard({ device, state, cmd }: Props) {
             <div style={sectionLabelStyle}>Current</div>
             <div style={{
               fontFamily: 'var(--font-heading)', fontSize: 42, fontWeight: 700, lineHeight: 1,
-              color: current != null ? 'var(--accent-red)' : 'var(--text-muted)',
+              color: current != null ? 'var(--text-primary)' : 'var(--text-muted)',
             }}>
               {current != null ? current.toFixed(1) : '—'}
               <span style={{ fontSize: 18, fontWeight: 600 }}>°C</span>

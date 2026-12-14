@@ -1,124 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Application, DiscoveredDevice, PluginAction, PluginActionResult, Room, ActiveFilters, FilterSection } from '../types';
-import { getApplications, getDiscoveredDevices, getRooms, configureDiscoveredDevice, invokeAction } from '../api/client';
+import { Plus } from 'lucide-react';
+import type { Application, DiscoveredDevice, PluginAction, Room, ActiveFilters, FilterSection } from '../types';
+import { getApplications, getDiscoveredDevices, getRooms, configureDiscoveredDevice } from '../api/client';
 import { ConfigureDeviceModal } from '../components/ConfigureDeviceModal';
-import { CapabilityIcon, primaryCapabilityIcon } from '../components/CapabilityIcon';
+import { ActionDialog } from '../components/ActionDialog';
+import { CapabilityIcon } from '../components/CapabilityIcon';
+import { deviceIconName } from '../components/iconMap';
 import { FilterPanel, MobileFilterDrawer } from '../components/FilterPanel';
-import { ManifestForm, initialValues, firstMissingRequired } from '../components/ManifestForm';
 import { deviceTypeLabel } from '../utils/deviceType';
-
-// One add-device form, generated from an `add-device` action an integration declares in its
-// manifest: one input per declared field, submitted through the generic action endpoint. Nothing
-// here is specific to any integration.
-function AddDeviceForm({ app, action, onDevicesChanged }: {
-  app: Application;
-  action: PluginAction;
-  onDevicesChanged: () => Promise<void>;
-}) {
-  const [values, setValues] = useState<Record<string, string>>(() => initialValues(action.inputs));
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<PluginActionResult | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-
-  const incomplete = !!firstMissingRequired(action.inputs, values);
-
-  // The integration publishes the device asynchronously, so refresh now and again a little later.
-  // `pending` means it is waiting on something outside our control (e.g. a prompt on the device
-  // itself): keep refreshing for a while so the device appears without a manual reload.
-  function refreshDiscovered(outcome: 'ok' | 'pending') {
-    void (async () => {
-      const delays = outcome === 'ok' ? [0, 1500, 4000] : [0, ...Array<number>(10).fill(4000)];
-      for (const delay of delays) {
-        if (delay > 0) await new Promise(r => setTimeout(r, delay));
-        if (!mounted.current) return;
-        await onDevicesChanged().catch(() => undefined);
-      }
-    })();
-  }
-
-  async function submit() {
-    if (busy || incomplete) return;
-    setBusy(true);
-    setResult(null);
-    try {
-      const r = await invokeAction(app.id, action.id, values);
-      setResult(r);
-      if (r.outcome !== 'error') {
-        // Entered values are kept on error so the user can correct and retry.
-        setValues(initialValues(action.inputs));
-        refreshDiscovered(r.outcome);
-      }
-    } catch (err) {
-      setResult({ outcome: 'error', message: err instanceof Error ? err.message : 'The request failed' });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const displayName = app.manifest.displayName || app.name;
-
-  return (
-    <div
-      style={{
-        background: 'var(--bg-elevated)',
-        border: '1px solid var(--border-subtle)',
-        borderRadius: 'var(--radius-lg)',
-        padding: '20px 22px',
-        marginBottom: 20,
-        boxShadow: 'var(--shadow-card)',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: action.description ? 6 : 14 }}>
-        <div
-          style={{
-            fontFamily: 'var(--font-heading)',
-            fontSize: 14,
-            fontWeight: 600,
-            color: 'var(--text-secondary)',
-            letterSpacing: '-0.01em',
-          }}
-        >
-          {action.label}
-        </div>
-        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-          {app.manifest.icon && <span aria-hidden="true">{app.manifest.icon} </span>}
-          {displayName}
-        </div>
-      </div>
-      {action.description && (
-        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 14 }}>{action.description}</div>
-      )}
-      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-        <ManifestForm
-          fields={action.inputs}
-          values={values}
-          onChange={setValues}
-          layout="inline"
-          disabled={busy}
-          onSubmit={submit}
-        />
-        <button
-          className="btn-primary"
-          style={{ flexShrink: 0, opacity: busy || incomplete ? 0.5 : 1 }}
-          disabled={busy || incomplete}
-          onClick={submit}
-        >
-          {busy ? 'Working…' : 'Discover'}
-        </button>
-      </div>
-      {result && (
-        <div className={`feedback-banner ${result.outcome === 'ok' ? 'success' : result.outcome}`} role="status">
-          <span aria-hidden="true">{result.outcome === 'ok' ? '✓' : result.outcome === 'pending' ? '…' : '✕'}</span>
-          {result.message}
-        </div>
-      )}
-    </div>
-  );
-}
 
 export function DiscoveredPage() {
   const [discovered, setDiscovered] = useState<DiscoveredDevice[]>([]);
@@ -129,6 +18,9 @@ export function DiscoveredPage() {
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<ActiveFilters>({ protocol: new Set(), deviceType: new Set(), capability: new Set() });
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [adding, setAdding] = useState<{ app: Application; action: PluginAction } | null>(null);
+  const mounted = useRef(true);
+  const refreshRun = useRef(0);
 
   const loadData = useCallback(async () => {
     const [devs, roomList] = await Promise.all([getDiscoveredDevices(), getRooms()]);
@@ -143,7 +35,26 @@ export function DiscoveredPage() {
     getApplications().then(setApplications).catch(() => setApplications([]));
   }, [loadData]);
 
-  // One form per `add-device` action of every enabled integration.
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  // An integration publishes an added device asynchronously, and may first wait for something
+  // outside our control (a prompt on the device itself): refresh now and for a while after, so
+  // the device appears without a manual reload. A newer run replaces an older one.
+  const refreshForAWhile = useCallback(() => {
+    const run = ++refreshRun.current;
+    void (async () => {
+      for (const delay of [0, 1500, 4000, ...Array<number>(9).fill(4000)]) {
+        if (delay > 0) await new Promise(r => setTimeout(r, delay));
+        if (!mounted.current || refreshRun.current !== run) return;
+        await loadData().catch(() => undefined);
+      }
+    })();
+  }, [loadData]);
+
+  // One card per `add-device` action of every enabled integration.
   const addDeviceForms = useMemo(
     () => applications
       .filter(app => app.enabled)
@@ -293,111 +204,81 @@ export function DiscoveredPage() {
             </button>
           </div>
 
-          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 24 }}>
-            {filtered.length} of {discovered.length} device{discovered.length !== 1 ? 's' : ''}
+          <div style={{ fontSize: 14, color: 'var(--text-muted)', marginBottom: 24 }}>
+            {discovered.length === 0
+              ? 'Nothing new found'
+              : filtered.length === discovered.length
+                ? `${discovered.length} new device${discovered.length !== 1 ? 's' : ''} found`
+                : `${filtered.length} of ${discovered.length} new devices`}
           </div>
 
-          {/* Add-device forms, generated from the integrations' manifests */}
-          {addDeviceForms.map(({ app, action }) => (
-            <AddDeviceForm key={`${app.id}/${action.id}`} app={app} action={action} onDevicesChanged={loadData} />
-          ))}
-          {addDeviceForms.length > 0 && <div style={{ height: 8 }} />}
+          {/* One card per add-device action of the integrations; its inputs are asked in a dialog */}
+          {addDeviceForms.length > 0 && (
+            <section className="setup-section">
+              <h2 className="section-heading">Add by address</h2>
+              <div className="card-grid">
+                {addDeviceForms.map(({ app, action }) => (
+                  <div key={`${app.id}/${action.id}`} className="vcard">
+                    <button type="button" className="vcard-main" onClick={() => setAdding({ app, action })}>
+                      <span className="vcard-icon"><Plus aria-hidden size={24} strokeWidth={1.6} /></span>
+                      <span className="vcard-text">
+                        <span className="vcard-name">{app.manifest.displayName || app.name}</span>
+                        <span className="vcard-caption is-muted">{action.label}</span>
+                      </span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
-          {/* Discovered devices list */}
-          {filtered.length === 0 ? (
-            <div style={{ color: 'var(--text-muted)', fontSize: 14 }}>
-              {discovered.length === 0 ? 'No unconfigured devices found.' : 'No devices match your filter.'}
-            </div>
-          ) : (
-            <div>
-              {filtered.map((d) => (
-                <div key={d.id} className="discovery-card">
-                  {/* Large icon */}
-                  <div style={{
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    width: 52, height: 52, borderRadius: 'var(--radius-sm)', flexShrink: 0,
-                    background: 'var(--bg-hover)', border: '1px solid var(--border-subtle)',
-                  }}>
-                    <CapabilityIcon capability={primaryCapabilityIcon(d.capabilities)} size={28} />
-                  </div>
-                  {/* Info */}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{
-                      fontFamily: 'var(--font-heading)', fontSize: 15, fontWeight: 600,
-                      color: 'var(--text-primary)', marginBottom: 2,
-                    }}>
-                      {d.metadata?.name ?? d.metadata?.friendly_name ?? d.nativeId}
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                      {(d.metadata?.name || d.metadata?.friendly_name) && (
-                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{d.nativeId}</span>
-                      )}
-                      <span style={{
-                        fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const,
-                        letterSpacing: '0.05em', padding: '1px 7px', borderRadius: 3,
-                        background: 'color-mix(in srgb, var(--accent-teal) 15%, transparent)',
-                        color: 'var(--accent-teal)',
-                      }}>
-                        {d.communicationType}
-                      </span>
-                      <span style={{
-                        fontSize: 10, fontWeight: 500, padding: '1px 7px', borderRadius: 3,
-                        background: 'var(--bg-hover)', color: 'var(--text-muted)',
-                        border: '1px solid var(--border-subtle)',
-                      }}>
-                        {d.deviceType}
-                      </span>
-                      {d.metadata?.state && (() => {
-                        const s = d.metadata.state.toUpperCase();
-                        const online = s === 'ONLINE' || s === 'CONNECTED';
-                        const offline = s === 'OFFLINE' || s === 'DISCONNECTED';
-                        if (!online && !offline) return null;
-                        return (
-                          <span style={{
-                            fontSize: 10, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4,
-                            color: online ? 'var(--accent-green)' : 'var(--accent-red)',
-                          }}>
-                            <span style={{
-                              width: 6, height: 6, borderRadius: '50%',
-                              background: online ? 'var(--accent-green)' : 'var(--accent-red)',
-                            }} />
-                            {online ? 'Online' : 'Offline'}
-                          </span>
-                        );
-                      })()}
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                      {d.capabilities.map((cap) => (
-                        <span
-                          key={cap.key}
-                          style={{
-                            display: 'inline-flex', alignItems: 'center', gap: 4,
-                            padding: '2px 9px', borderRadius: 4, fontSize: 11, fontWeight: 500,
-                            backgroundColor: 'var(--bg-hover)', color: 'var(--text-secondary)',
-                            border: '1px solid var(--border-subtle)',
-                          }}
-                        >
-                          <CapabilityIcon capability={cap.key} size={11} />
-                          {cap.label}
+          <section className="setup-section">
+            <h2 className="section-heading">Found on your network</h2>
+            {filtered.length === 0 ? (
+              <div className="empty-state">
+                <p>{discovered.length === 0 ? 'No new devices found.' : 'No devices match your filter.'}</p>
+              </div>
+            ) : (
+              <div className="card-grid">
+                {filtered.map((d) => {
+                  const name = d.metadata?.name ?? d.metadata?.friendly_name ?? d.nativeId;
+                  const state = d.metadata?.state?.toUpperCase();
+                  const offline = state === 'OFFLINE' || state === 'DISCONNECTED';
+                  const model = [d.metadata?.vendor, d.metadata?.model].filter(Boolean).join(' ');
+                  const caption = offline ? 'Offline' : [d.communicationType, model || d.deviceType].join(', ');
+                  return (
+                    <div key={d.id} className="vcard">
+                      <button
+                        type="button"
+                        className="vcard-main"
+                        title={`${name} (${d.nativeId})`}
+                        aria-label={`Add ${name}, ${caption}`}
+                        onClick={() => setConfiguring(d)}
+                      >
+                        <span className="vcard-icon"><CapabilityIcon capability={deviceIconName(d)} size={24} /></span>
+                        <span className="vcard-text">
+                          <span className="vcard-name">{name}</span>
+                          <span className={`vcard-caption ${offline ? 'is-problem' : 'is-muted'}`}>{caption}</span>
                         </span>
-                      ))}
+                        <span aria-hidden className="vcard-pill">Add</span>
+                      </button>
                     </div>
-                    {d.metadata?.vendor && (
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6 }}>
-                        {[d.metadata.vendor, d.metadata.model].filter(Boolean).join(' · ')}
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    className="btn-primary"
-                    style={{ flexShrink: 0, alignSelf: 'center', fontSize: 13, padding: '7px 16px' }}
-                    onClick={() => setConfiguring(d)}
-                  >
-                    Configure
-                  </button>
-                </div>
-              ))}
-            </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {adding && (
+            <ActionDialog
+              appId={adding.app.id}
+              appName={adding.app.manifest.displayName || adding.app.name}
+              icon={adding.app.manifest.icon ?? ''}
+              action={adding.action}
+              actions={adding.app.manifest.actions ?? []}
+              onClose={() => setAdding(null)}
+              onChanged={refreshForAWhile}
+            />
           )}
 
           {configuring && rooms.length > 0 && (

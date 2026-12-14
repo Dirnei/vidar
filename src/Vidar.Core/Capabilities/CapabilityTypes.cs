@@ -32,6 +32,8 @@ public static class CapabilityTypes
     public const string ClimateTargetTemperature = "climate.target_temperature";
     public const string ClimateMode = "climate.mode";
     public const string ClimateValve = "climate.valve";
+    // True while the zone is calling for heat right now; not the same as having a target set.
+    public const string ClimateHeating = "climate.heating";
 
     public const string Fan = "fan";
     public const string FanSpeed = "fan.speed";

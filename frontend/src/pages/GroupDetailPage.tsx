@@ -17,7 +17,7 @@ import { ProgressBar } from '../components/ProgressBar';
 import { StatusDot } from '../components/StatusDot';
 import { SliderControl } from '../components/SliderControl';
 import { CapabilityIcon } from '../components/CapabilityIcon';
-import { DeviceRow } from '../components/DeviceRow';
+import { DeviceCard } from '../controls/DeviceCard';
 
 export function GroupDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -222,7 +222,7 @@ export function GroupDetailPage() {
           boxShadow: 'var(--shadow-card)',
         }}>
           <div style={{
-            fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const,
+            fontSize: 10, fontWeight: 600,
             letterSpacing: '0.08em', color: 'var(--accent-primary)', marginBottom: 18,
           }}>
             Edit Group
@@ -345,22 +345,10 @@ export function GroupDetailPage() {
       {/* Members section */}
       {memberDevices.length > 0 && (
         <div>
-          <div style={{
-            fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const,
-            letterSpacing: '0.08em', color: 'var(--text-muted)',
-            marginBottom: 10,
-          }}>
-            Members
-          </div>
-          <div style={{
-            background: 'var(--bg-elevated)',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 'var(--radius-lg)',
-            padding: '4px 20px',
-            boxShadow: 'var(--shadow-card)',
-          }}>
+          <div className="page-section-title">Members</div>
+          <div className="card-grid">
             {memberDevices.map((d) => (
-              <DeviceRow key={d.id} device={d} onStateChange={loadGroup} />
+              <DeviceCard key={d.id} device={d} onChanged={loadGroup} />
             ))}
           </div>
         </div>
@@ -391,8 +379,7 @@ const backBtnStyle: React.CSSProperties = {
 };
 
 const fieldLabelStyle: React.CSSProperties = {
-  fontSize: 11, fontWeight: 600, color: 'var(--text-muted)',
-  textTransform: 'uppercase', letterSpacing: '0.06em',
+  fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', letterSpacing: '0.06em',
 };
 
 const fieldInputStyle: React.CSSProperties = {
@@ -419,7 +406,7 @@ function capAccentColor(cap: string): string {
   switch (cap) {
     case 'switch': case 'dimmer': case 'light': return 'var(--accent-primary)';
     case 'cover': return 'var(--accent-teal)';
-    case 'temperature': return 'var(--accent-red)';
+    case 'temperature': return 'var(--text-primary)';
     case 'motion': return 'var(--accent-green)';
     case 'power': return 'var(--accent-blue)';
     case 'energy': return 'var(--accent-green)';
@@ -436,7 +423,7 @@ const capCardStyle: React.CSSProperties = {
 };
 
 const capLabelStyle: React.CSSProperties = {
-  fontSize: 10, fontWeight: 600, textTransform: 'uppercase',
+  fontSize: 10, fontWeight: 600,
   letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: 10,
   display: 'flex', alignItems: 'center', gap: 6,
 };
@@ -509,7 +496,7 @@ function renderCapabilityCard(
           </div>
           {hasBrightness && (
             <div style={{ marginTop: 14 }}>
-              <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 6 }}>Brightness</div>
+              <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 6 }}>Brightness</div>
               <SliderControl value={brightness} className="slider-dimmer" accentColor="var(--accent-primary)" onCommit={v => cmd('light', { brightness: v })} />
             </div>
           )}
@@ -548,7 +535,7 @@ function renderCapabilityCard(
         <div key={cap} style={capCardStyle}>
           <Indicator color={accent} />
           <div style={capLabelStyle}><CapabilityIcon capability="temperature" size={13} />Temperature</div>
-          <div style={capValueStyle(temp != null ? 'var(--accent-red)' : 'var(--text-muted)')}>
+          <div style={capValueStyle(temp != null ? 'var(--text-primary)' : 'var(--text-muted)')}>
             {temp != null ? `${Number(temp).toFixed(1)} °C` : '— °C'}
           </div>
         </div>

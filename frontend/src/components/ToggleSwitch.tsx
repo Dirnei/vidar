@@ -11,26 +11,26 @@ export function ToggleSwitch({ checked, onChange, disabled = false }: Props) {
     position: 'relative',
     display: 'inline-flex',
     alignItems: 'center',
-    width: 36,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: checked ? 'var(--accent-primary)' : '#2A2B30',
+    width: 46,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: checked ? 'var(--lit)' : 'var(--bg-hover)',
+    border: `1px solid ${checked ? 'var(--lit)' : 'var(--border-default)'}`,
+    boxSizing: 'border-box',
     cursor: disabled ? 'not-allowed' : 'pointer',
-    transition: 'background-color 0.2s, box-shadow 0.2s',
+    transition: 'background-color 0.2s',
     flexShrink: 0,
     opacity: disabled ? 0.5 : 1,
-    boxShadow: checked ? '0 0 8px var(--accent-primary-glow)' : 'none',
   };
 
   const thumb: React.CSSProperties = {
     position: 'absolute',
-    left: checked ? 18 : 2,
-    width: 16,
-    height: 16,
+    left: checked ? 22 : 2,
+    width: 20,
+    height: 20,
     borderRadius: '50%',
-    backgroundColor: '#fff',
+    backgroundColor: checked ? 'var(--on-lit)' : 'var(--text-muted)',
     transition: 'left 0.2s',
-    boxShadow: '0 1px 3px rgba(0,0,0,0.4)',
   };
 
   return (

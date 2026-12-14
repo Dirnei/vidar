@@ -1,34 +1,47 @@
 :root {
-  /* Backgrounds - warm charcoal, not cold blue-black */
-  --bg-base: #0A0B0E;
-  --bg-surface: #121318;
-  --bg-elevated: #1A1B21;
-  --bg-hover: #222330;
+  /* Surfaces: graphite gray. Not black, not brown. */
+  --bg-base: #2B2C30;
+  --bg-surface: #25262A;
+  --bg-elevated: #383A3F;
+  --bg-hover: #44464C;
 
-  /* Borders */
-  --border-subtle: rgba(255, 255, 255, 0.06);
-  --border-default: rgba(255, 255, 255, 0.1);
-  --border-hover: rgba(255, 255, 255, 0.15);
+  /* Hairlines */
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-default: rgba(255, 255, 255, 0.14);
+  --border-hover: rgba(255, 255, 255, 0.24);
 
-  /* Text */
-  --text-primary: #F0EDE8;
-  --text-secondary: #A8A29E;
-  --text-muted: #6B6560;
+  /* Text. Every one of these is at least 4.5:1 on --bg-elevated (see frontend/README.md). */
+  --text-primary: #F3F1ED;
+  --text-secondary: #D2CFC9;
+  --text-muted: #B9B6B0;
 
-  /* Accents - warm amber/gold as primary instead of blue */
-  --accent-primary: #D4A054;
-  --accent-primary-dim: rgba(212, 160, 84, 0.15);
-  --accent-primary-glow: rgba(212, 160, 84, 0.3);
-  --accent-green: #6EE7B7;
-  --accent-green-dim: rgba(110, 231, 183, 0.15);
-  --accent-teal: #5EEAD4;
-  --accent-teal-dim: rgba(94, 234, 212, 0.12);
-  --accent-red: #FCA5A5;
-  --accent-red-dim: rgba(252, 165, 165, 0.12);
-  --accent-blue: #93C5FD;
-  --accent-blue-dim: rgba(147, 197, 253, 0.12);
+  /* Colour carries state only, one meaning each. */
+  --lit: #F6EFE2;              /* a light that is on, a lit room, the one primary action */
+  --on-lit: #2A2520;
+  --on-lit-muted: #54493F;
+  --light: #F3BE6C;            /* lights, on gray */
+  --light-on-lit: #9A5B08;
+  --light-fill: #E9B45C;
+  --heat: #FF9447;             /* heating */
+  --heat-on-lit: #B0480A;
+  --problem: #FF9E8C;          /* open contacts, unreachable, errors */
+  --problem-on-lit: #B03A28;
+  --problem-dim: rgba(255, 158, 140, 0.13);
+  --pending: #7FB2E5;          /* a requested value the device has not reported yet */
+  --pending-dim: rgba(127, 178, 229, 0.14);
 
-  /* Legacy aliases used by existing components */
+  /* Names older components and plugin cards use; mapped onto the roles above. */
+  --accent-primary: var(--light);
+  --accent-primary-dim: rgba(243, 190, 108, 0.14);
+  --accent-primary-glow: rgba(243, 190, 108, 0.3);
+  --accent-green: var(--text-primary);
+  --accent-green-dim: rgba(243, 241, 237, 0.1);
+  --accent-teal: var(--text-primary);
+  --accent-teal-dim: rgba(243, 241, 237, 0.1);
+  --accent-red: var(--problem);
+  --accent-red-dim: var(--problem-dim);
+  --accent-blue: var(--text-primary);
+  --accent-blue-dim: rgba(243, 241, 237, 0.1);
   --bg-primary: var(--bg-base);
   --bg-card: var(--bg-elevated);
   --bg-row: var(--bg-hover);
@@ -38,20 +51,26 @@
   --accent-yellow: var(--accent-primary);
   --tab-active: var(--accent-primary);
 
-  /* Fonts — web fonts load non-render-blocking (see index.html); these system
+  /* One typeface; web fonts load non-render-blocking (see index.html) and these system
      fallbacks paint first and are used verbatim when offline. */
   --font-logo: 'Playfair Display', Georgia, 'Times New Roman', serif;
   --font-heading: 'Outfit', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --font-body: 'Nunito Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-body: var(--font-heading);
 
   /* Radii */
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-pill: 23px;
 
   /* Shadows */
-  --shadow-card: 0 1px 3px rgba(0,0,0,0.3), 0 4px 12px rgba(0,0,0,0.2);
-  --shadow-elevated: 0 4px 20px rgba(0,0,0,0.4), 0 1px 3px rgba(0,0,0,0.3);
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.18);
+  --shadow-elevated: 0 12px 32px rgba(0, 0, 0, 0.28);
+  --shadow-lit: 0 10px 34px rgba(246, 214, 160, 0.22);
+
+  /* Heights of the things a finger hits. */
+  --control-height: 46px;
+  --card-height: 76px;
 }
 
 *, *::before, *::after {
@@ -68,8 +87,8 @@ body {
   background-color: var(--bg-base);
   color: var(--text-primary);
   font-family: var(--font-body);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -97,10 +116,11 @@ input[type="text"],
 input[type="number"],
 input[type="email"],
 select {
-  background-color: var(--bg-hover);
+  background-color: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  padding: 8px 12px;
+  border-radius: var(--radius-pill);
+  min-height: var(--control-height);
+  padding: 0 18px;
   color: var(--text-primary);
   outline: none;
   transition: border-color 0.2s, box-shadow 0.2s;
@@ -132,23 +152,23 @@ input::placeholder {
   box-shadow: var(--shadow-elevated);
 }
 
-/* Buttons */
+/* Buttons. A page has at most one primary action; it shares the warm-white of "lit". */
 .btn-primary {
-  background: var(--accent-primary);
-  color: #0A0B0E;
-  border: none;
-  border-radius: var(--radius-sm);
-  padding: 8px 18px;
-  font-weight: 600;
+  background: var(--lit);
+  color: var(--on-lit);
+  border: 1px solid var(--lit);
+  border-radius: var(--radius-pill);
+  min-height: var(--control-height);
+  padding: 0 20px;
+  font-weight: 500;
   font-family: var(--font-body);
-  font-size: 14px;
+  font-size: 15px;
   cursor: pointer;
-  transition: filter 0.15s, transform 0.15s;
+  transition: filter 0.15s;
 }
 
 .btn-primary:hover:not(:disabled) {
-  filter: brightness(1.1);
-  transform: scale(1.02);
+  filter: brightness(1.05);
 }
 
 .btn-primary:disabled {
@@ -157,21 +177,32 @@ input::placeholder {
 }
 
 .btn-secondary {
-  background: var(--bg-hover);
+  background: transparent;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  padding: 8px 18px;
-  color: var(--text-secondary);
+  border-radius: var(--radius-pill);
+  min-height: var(--control-height);
+  padding: 0 20px;
+  color: var(--text-primary);
+  font-weight: 500;
   font-family: var(--font-body);
-  font-size: 14px;
+  font-size: 15px;
   cursor: pointer;
-  transition: border-color 0.15s, color 0.15s, transform 0.15s;
+  transition: border-color 0.15s, background-color 0.15s;
 }
 
 .btn-secondary:hover:not(:disabled) {
   border-color: var(--border-hover);
-  color: var(--text-primary);
-  transform: scale(1.02);
+  background: var(--bg-elevated);
+}
+
+.btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--light);
+  outline-offset: 3px;
 }
 
 /* Range slider — custom styled */
@@ -264,12 +295,10 @@ input[type="range"].slider-cover::-moz-range-thumb {
 
 input[type="range"].slider-cover:hover::-webkit-slider-thumb {
   box-shadow: 0 0 0 6px rgba(94, 234, 212, 0.3), 0 2px 12px rgba(0,0,0,0.4);
-  transform: scale(1.1);
 }
 
 input[type="range"].slider-cover:active::-webkit-slider-thumb {
   cursor: grabbing;
-  transform: scale(1.15);
 }
 
 /* Fallback/generic slider */
@@ -343,53 +372,45 @@ button, [role="switch"] {
 }
 
 .sidebar-logo {
-  padding: 28px 24px 24px;
+  padding: 28px 28px 20px;
   font-family: var(--font-logo);
-  font-style: italic;
   font-weight: 600;
-  font-size: 22px;
-  color: var(--accent-primary);
-  letter-spacing: 0.01em;
-  border-bottom: 1px solid var(--border-subtle);
+  font-size: 24px;
+  color: var(--light);
 }
 
 .sidebar-nav {
-  padding: 16px 0;
+  padding: 4px 16px 16px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .sidebar-nav-item {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 24px;
-  font-family: var(--font-body);
-  font-size: 14px;
-  font-weight: 500;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  font-size: 15px;
   color: var(--text-muted);
   text-decoration: none;
-  border-left: 2px solid transparent;
-  transition: color 0.15s, background-color 0.15s, border-color 0.15s;
-  position: relative;
+  transition: color 0.15s, background-color 0.15s;
 }
 
 .sidebar-nav-item:hover {
-  color: var(--text-secondary);
-  background-color: var(--accent-primary-dim);
+  color: var(--text-primary);
 }
 
 .sidebar-nav-item.active {
-  color: var(--accent-primary);
-  background-color: var(--accent-primary-dim);
-  border-left-color: var(--accent-primary);
+  color: var(--light);
+  font-weight: 500;
+  background-color: var(--bg-elevated);
 }
 
 .sidebar-nav-icon {
-  font-size: 15px;
-  width: 18px;
-  text-align: center;
+  display: inline-flex;
   flex-shrink: 0;
 }
 
@@ -402,15 +423,15 @@ button, [role="switch"] {
 }
 
 .main-inner {
-  padding: 32px 36px;
-  max-width: 1100px;
+  padding: 36px 44px 44px;
+  max-width: 1128px;
 }
 
 /* Page titles */
 .page-title {
   font-family: var(--font-heading);
-  font-size: 24px;
-  font-weight: 600;
+  font-size: 30px;
+  font-weight: 500;
   color: var(--text-primary);
   margin-bottom: 24px;
   letter-spacing: -0.01em;
@@ -419,9 +440,9 @@ button, [role="switch"] {
 .page-section-title {
   font-family: var(--font-heading);
   font-size: 16px;
-  font-weight: 600;
-  color: var(--text-primary);
-  margin-bottom: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-bottom: 10px;
 }
 
 /* Device row redesign */
@@ -491,23 +512,21 @@ button, [role="switch"] {
 }
 
 .cap-label {
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font-size: 13px;
   color: var(--text-muted);
   margin-bottom: 10px;
 }
 
 /* Filter pill buttons */
 .filter-pill {
-  padding: 5px 14px;
-  border-radius: 20px;
-  font-size: 13px;
+  min-height: var(--control-height);
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  font-size: 15px;
   font-weight: 500;
   cursor: pointer;
-  background-color: var(--bg-hover);
-  color: var(--text-muted);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
   border: 1px solid var(--border-default);
   transition: all 0.15s;
   font-family: var(--font-body);
@@ -519,9 +538,9 @@ button, [role="switch"] {
 }
 
 .filter-pill.active {
-  background-color: var(--accent-primary-dim);
-  color: var(--accent-primary);
-  border-color: var(--accent-primary);
+  background-color: var(--lit);
+  color: var(--on-lit);
+  border-color: var(--lit);
 }
 
 /* Feedback banners */
@@ -537,21 +556,21 @@ button, [role="switch"] {
 
 .feedback-banner.success {
   background-color: var(--accent-green-dim);
-  border: 1px solid rgba(110, 231, 183, 0.3);
+  border: 1px solid var(--border-default);
   color: var(--accent-green);
 }
 
 .feedback-banner.error {
   background-color: var(--accent-red-dim);
-  border: 1px solid rgba(252, 165, 165, 0.3);
+  border: 1px solid rgba(255, 158, 140, 0.35);
   color: var(--accent-red);
 }
 
 /* An action that is still in progress on the integration's side (e.g. waiting for a prompt on the device). */
 .feedback-banner.pending {
-  background-color: var(--accent-blue-dim);
-  border: 1px solid rgba(147, 197, 253, 0.3);
-  color: var(--accent-blue);
+  background-color: var(--pending-dim);
+  border: 1px solid rgba(127, 178, 229, 0.35);
+  color: var(--pending);
 }
 
 /* Discovery device card */
@@ -577,7 +596,7 @@ button, [role="switch"] {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background-color: rgba(0, 0, 0, 0.7);
+  background-color: rgba(20, 21, 24, 0.72);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -605,10 +624,7 @@ button, [role="switch"] {
 }
 
 .form-label {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: 13px;
   color: var(--text-muted);
   margin-bottom: 6px;
   display: block;
@@ -640,11 +656,9 @@ button, [role="switch"] {
 
 .filter-panel-title {
   font-family: var(--font-heading);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-primary);
 }
 
 .filter-section {
@@ -666,11 +680,8 @@ button, [role="switch"] {
 }
 
 .filter-section-label {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 13px;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 
 .filter-section-chevron {
@@ -851,90 +862,37 @@ button, [role="switch"] {
     flex-direction: column;
   }
 
-  /* Sidebar → fixed bottom bar */
+  /* No tab bar on a phone: the sidebar is a drawer, opened from one menu entry. */
   .sidebar {
     position: fixed;
-    bottom: 0;
+    top: 0;
     left: 0;
-    right: 0;
-    top: auto;
-    width: 100%;
+    bottom: 0;
+    width: 264px;
     height: auto;
-    min-height: auto;
-    flex-direction: row;
-    border-right: none;
-    border-top: 1px solid var(--border-subtle);
-    z-index: 100;
-    padding: 0;
-    overflow-y: visible;
-    /* Safe area for notched phones (iOS home bar) */
+    z-index: 101;
+    transform: translateX(-100%);
+    transition: transform 0.22s ease-out;
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
-  /* Hide the logo text in the bottom bar */
-  .sidebar-logo {
-    display: none;
+  .sidebar.open {
+    transform: translateX(0);
   }
 
-  /* Nav becomes a horizontal row of tabs */
-  .sidebar-nav {
-    flex-direction: row;
-    justify-content: space-around;
-    width: 100%;
-    padding: 0;
-    gap: 0;
-  }
-
-  /* Each tab item: icon on top, label below */
-  .sidebar-nav-item {
-    flex-direction: column;
-    gap: 2px;
-    padding: 8px 4px;
-    font-size: 10px;
-    border-left: none !important;
-    border-bottom: 2px solid transparent;
-    flex: 1;
-    text-align: center;
-    justify-content: center;
-    min-height: 52px;
-  }
-
-  .sidebar-nav-item:hover {
-    background-color: var(--accent-primary-dim);
-  }
-
-  .sidebar-nav-item.active {
-    border-left: none !important;
-    border-bottom: 2px solid var(--accent-primary);
-    background-color: var(--accent-primary-dim);
-  }
-
-  /* Larger icons for touch */
-  .sidebar-nav-icon {
-    font-size: 20px;
-    width: auto;
-  }
-
-  /* Hide expert mode toggle — no room in bottom bar */
-  .sidebar > div:last-child {
-    display: none;
-  }
-
-  /* Main content: remove left offset, add bottom padding for the tab bar */
   .main-content {
-    margin-left: 0;
-    padding-bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
   /* Tighter inner padding on small screens */
   .main-inner {
-    padding: 16px;
+    padding: 20px 16px 28px;
   }
 
   /* Slightly smaller page title */
   .page-title {
-    font-size: 20px;
-    margin-bottom: 16px;
+    font-size: 26px;
+    margin-bottom: 18px;
   }
 
   .page-section-title {
@@ -957,12 +915,6 @@ button, [role="switch"] {
     width: calc(100vw - 32px);
     max-width: 100%;
     padding: 20px 18px;
-  }
-
-  /* Toggle switch: scale up for touch target ≥44px */
-  [role="switch"] {
-    transform: scale(1.2);
-    transform-origin: center;
   }
 
   /* Dimmer slider thumb: larger on mobile */

@@ -71,3 +71,74 @@ export default defineConfig([
   },
 ])
 ```
+
+## Colour contrast
+
+The theme tokens are in `src/theme/global.css`. Text has to reach 4.5:1 against the surface it sits
+on, in every state. These are the measured ratios (WCAG 2 relative luminance) of every pair the
+theme uses; recompute them when a token changes.
+
+| Text | Surface | Ratio |
+|---|---|---|
+| text `#F3F1ED` | card `#383A3F` | 10.09 |
+| text `#F3F1ED` | page ground `#2B2C30` | 12.36 |
+| text `#F3F1ED` | sidebar `#25262A` | 13.40 |
+| secondary text `#D2CFC9` | card `#383A3F` | 7.32 |
+| muted text `#B9B6B0` | card `#383A3F` | 5.63 |
+| muted text `#B9B6B0` | page ground `#2B2C30` | 6.89 |
+| muted text `#B9B6B0` | sidebar `#25262A` | 7.47 |
+| light accent `#F3BE6C` | card `#383A3F` | 6.72 |
+| light accent `#F3BE6C` | sidebar `#25262A` | 8.92 |
+| heating `#FF9447` | card `#383A3F` | 5.19 |
+| problem `#FF9E8C` | card `#383A3F` | 5.70 |
+| problem `#FF9E8C` | page ground `#2B2C30` | 6.99 |
+| pending `#7FB2E5` | card `#383A3F` | 5.10 |
+| content on lit `#2A2520` | lit `#F6EFE2` | 13.27 |
+| muted on lit `#54493F` | lit `#F6EFE2` | 7.65 |
+| light accent on lit `#9A5B08` | lit `#F6EFE2` | 4.74 |
+| heating on lit `#B0480A` | lit `#F6EFE2` | 4.86 |
+| problem on lit `#B03A28` | lit `#F6EFE2` | 5.27 |
+
+A value control draws a fill and, while a value is on its way, a pending band behind its text.
+The text that can sit over them is measured against the blended colour:
+
+| Text | Over | Ratio |
+|---|---|---|
+| text `#F3F1ED` | fill on a gray card (14 %) `#525457` | 6.73 |
+| text `#F3F1ED` | pending band on a gray card (40 %) `#546A81` | 4.96 |
+| content on lit `#2A2520` | fill on a lit card (50 %) `#F0D29F` | 10.42 |
+| muted on lit `#54493F` | fill on a lit card (50 %) `#F0D29F` | 6.01 |
+| content on lit `#2A2520` | pending band on a lit card (50 %) `#BBD1E4` | 9.65 |
+| muted on lit `#54493F` | pending band on a lit card (50 %) `#BBD1E4` | 5.56 |
+
+The dashboard adds one token, `--good` (`src/theme/dashboard.css`), for the outline, the glow and
+the "enough for" line of the spare power card, and draws fills behind text of its own:
+
+| Text | Over | Ratio |
+|---|---|---|
+| good `#9CCB8F` | card `#383A3F` | 6.15 |
+| text `#F3F1ED` | spare power, into the battery (light 34 %) `#78674E` | 4.84 |
+| text `#F3F1ED` | spare power, to the grid (text 22 %) `#616265` | 5.41 |
+| text `#F3F1ED` | spare power, from the grid (problem 42 %) `#8C645F` | 4.54 |
+| text `#F3F1ED` | spare power, from the battery (text 16 %) `#56575B` | 6.40 |
+| text `#F3F1ED` | charge level of a car, battery of the energy widget (14 %) `#525457` | 6.73 |
+| text `#F3F1ED` | stretch a car is charging towards (pending 40 %) `#546A81` | 4.96 |
+
+Only the full text tone is used over these fills. The accent colours do not reach 4.5:1 there
+(good is 3.30 over the grid fill), so the figure and the "enough for" line of the spare power card
+sit on a plate in the card colour, and the muted tone is not used on a car card. The six fixed
+calendar colours (`src/dashboard/agenda.ts`) are bars and dots, not text; the lowest is 5.10 on the
+card.
+
+Three things are below 4.5:1 on purpose: an icon in an accent colour on a lit card (a graphic, 3:1
+applies), the 42 px value shown while a room control zone is being dragged (large text, 3:1
+applies), and the dimmed name of an unreachable device (inactive content). The dashboard dims in the same
+way what is not current: the last figures of an unreachable energy system or car, and the events of
+today that are over.
+
+## Tests
+
+`npm test` runs the unit tests of the logic that has no markup: the room summary, the gesture of
+the value controls, the store of values that are still on their way, and for the dashboard the
+segments of the spare power card, the car card, the wording of the charging notices, today's curve
+and the agenda.

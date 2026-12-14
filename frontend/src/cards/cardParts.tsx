@@ -11,8 +11,7 @@ export const capCardStyle: React.CSSProperties = {
 };
 
 export const capLabelStyle: React.CSSProperties = {
-  fontSize: 10, fontWeight: 600, textTransform: 'uppercase',
-  letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: 10,
+  fontSize: 13, color: 'var(--text-muted)', marginBottom: 10,
   display: 'flex', alignItems: 'center', gap: 6,
 };
 

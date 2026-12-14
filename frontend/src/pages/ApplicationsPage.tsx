@@ -48,7 +48,6 @@ const sectionLabelStyle: React.CSSProperties = {
   fontSize: 11,
   fontWeight: 600,
   color: 'var(--text-muted)',
-  textTransform: 'uppercase',
   letterSpacing: '0.08em',
   marginBottom: 12,
   marginTop: 28,
@@ -80,7 +79,6 @@ const cardTitleStyle: React.CSSProperties = {
 const typeBadgeStyle: React.CSSProperties = {
   fontSize: 10,
   fontWeight: 600,
-  textTransform: 'uppercase',
   letterSpacing: '0.06em',
   padding: '2px 8px',
   borderRadius: 'var(--radius-sm)',
@@ -111,7 +109,6 @@ const fieldLabelStyle: React.CSSProperties = {
   fontSize: 11,
   fontWeight: 600,
   color: 'var(--text-muted)',
-  textTransform: 'uppercase',
   letterSpacing: '0.06em',
   display: 'block',
   marginBottom: 5,
@@ -446,7 +443,7 @@ function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) 
       {/* Actions */}
       <div style={{ ...actionsRowStyle, marginTop: 16 }}>
         <button
-          className="btn-primary"
+          className="btn-secondary"
           disabled={saving}
           style={{ opacity: saving ? 0.6 : 1 }}
           onClick={() => handleSave()}

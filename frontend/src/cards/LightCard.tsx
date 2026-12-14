@@ -21,7 +21,7 @@ interface Props {
 }
 
 const subLabelStyle: React.CSSProperties = {
-  fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em',
+  fontSize: 10, fontWeight: 600, letterSpacing: '0.06em',
   color: 'var(--text-muted)',
 };
 

@@ -28,6 +28,8 @@ const deviceHealthHandlers = new Set<Handler<DeviceHealthChangedEvent>>();
 // Fired when the EventSource reopens after an error — subscribers re-sync any
 // state they derived from events, since transitions may have been missed.
 const reconnectHandlers = new Set<() => void>();
+// The host derived a new energy summary. The event carries nothing: subscribers reload it.
+const energySummaryHandlers = new Set<() => void>();
 
 function subscribe<T>(set: Set<Handler<T>>, handler: Handler<T>): () => void {
   set.add(handler);
@@ -54,6 +56,10 @@ export function subscribeSseReconnect(handler: () => void): () => void {
   return subscribe(reconnectHandlers, handler);
 }
 
+export function subscribeEnergySummary(handler: () => void): () => void {
+  return subscribe(energySummaryHandlers, handler);
+}
+
 function dispatch<T>(set: Set<Handler<T>>, raw: Event) {
   try {
     const data: T = JSON.parse((raw as MessageEvent).data);
@@ -70,6 +76,7 @@ function ensureConnected() {
   es.addEventListener('deviceStateChanged', (raw) => dispatch(stateHandlers, raw));
   es.addEventListener('pluginHealthChanged', (raw) => dispatch(pluginHealthHandlers, raw));
   es.addEventListener('deviceHealthChanged', (raw) => dispatch(deviceHealthHandlers, raw));
+  es.addEventListener('energy-summary-changed', () => energySummaryHandlers.forEach((h) => h()));
 
   es.onopen = () => {
     if (!hadError) return;
@@ -84,7 +91,8 @@ function ensureConnected() {
 
 function maybeDisconnect() {
   const active =
-    stateHandlers.size + pluginHealthHandlers.size + deviceHealthHandlers.size + reconnectHandlers.size;
+    stateHandlers.size + pluginHealthHandlers.size + deviceHealthHandlers.size + reconnectHandlers.size
+    + energySummaryHandlers.size;
   if (active > 0) return;
   es?.close();
   es = null;

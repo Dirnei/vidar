@@ -1,0 +1,614 @@
+/* The dashboard and the charging notices. Tokens are in global.css; the one token added here is
+   --good. The rule of controls.css holds here too: a card or widget has the same size in every
+   state, and state shows as colour, fill and content inside the box. */
+
+:root {
+  /* Spare power is enough to charge a car: the glow of the spare power card and its "enough
+     for" line. Nothing else is green. */
+  --good: #9CCB8F;
+}
+
+/* ---- page ------------------------------------------------------------------------------------ */
+
+.dash-date { color: var(--text-muted); }
+
+.dash-link {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.dash-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.dash-grid.one-column { max-width: 640px; }
+.dash-grid.calendar-side { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+.dash-grid.cars-side { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+/* The calendar is read first on a wide screen and last on a phone, where it comes last in the page. */
+.dash-grid.calendar-side .dash-side { order: -1; }
+/* A calendar on its own keeps the width of its column. */
+.dash-grid.calendar-side .dash-side:only-child { grid-column: 1; }
+
+.dash-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+
+.dash-cars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.cars-side .dash-cars { grid-template-columns: minmax(0, 1fr); }
+
+.widget {
+  min-width: 0;
+  padding: 20px 22px 22px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.widget-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  color: var(--text-muted);
+}
+
+.widget-head h2 {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.widget-head span {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- main source ----------------------------------------------------------------------------- */
+
+.main-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px 0 12px;
+  border-radius: 20px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.main-source.solar { color: var(--light); }
+.main-source.grid { color: var(--problem); }
+
+/* ---- charging notices ------------------------------------------------------------------------ */
+
+.notices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 84px;
+  padding: 14px 18px 14px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.notice.lit {
+  background: var(--lit);
+  border-color: var(--lit);
+  box-shadow: var(--shadow-lit);
+  color: var(--on-lit);
+}
+
+.notice-icon { display: inline-flex; flex-shrink: 0; color: var(--text-muted); }
+.notice.lit .notice-icon { color: var(--light-on-lit); }
+
+.notice-text { flex: 1; min-width: 0; }
+.notice-title { display: block; font-size: 17px; font-weight: 500; }
+.notice-detail { display: block; font-size: 13px; color: var(--text-muted); }
+.notice.lit .notice-detail { color: var(--on-lit-muted); }
+.notice-detail.is-problem { color: var(--problem); }
+.notice.lit .notice-detail.is-problem { color: var(--problem-on-lit); }
+
+.notice-action {
+  flex-shrink: 0;
+  min-width: 132px;
+  height: var(--control-height);
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  background: var(--lit);
+  border: 1px solid var(--lit);
+  color: var(--on-lit);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.notice-action:hover:not(:disabled) { filter: brightness(1.05); }
+
+/* Asked for and not reported yet: the colour of a value that is on its way, and no second tap. */
+.notice-action.is-waiting {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--pending) 55%, transparent);
+  color: var(--pending);
+  cursor: default;
+}
+
+/* ---- energy ---------------------------------------------------------------------------------- */
+
+.energy-now {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 24px;
+  /* Reserved, so the widget is as tall before "produced today" has arrived as after. */
+  min-height: 77px;
+  margin-bottom: 16px;
+}
+
+.energy-big {
+  font-size: 52px;
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--light);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.energy-big small { margin-left: 6px; font-size: 20px; letter-spacing: 0; color: var(--text-muted); }
+.energy-caption { margin-top: 6px; font-size: 13px; color: var(--text-muted); }
+.energy-caption.is-problem { color: var(--problem); }
+
+.energy-side {
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.energy-side b {
+  display: block;
+  font-size: 22px;
+  font-weight: 300;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.energy-flow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.energy-node {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 76px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  border: 1px solid var(--border-subtle);
+}
+
+.energy-node-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--text-primary);
+  opacity: 0.12;
+}
+
+.energy-node-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* The battery's label sits over its fill, so it takes the full text tone. */
+.energy-node.battery .energy-node-top { color: var(--text-primary); }
+
+.energy-node-value {
+  position: relative;
+  /* Kept when the value is empty, so the label does not drop to the middle. */
+  min-height: 28px;
+  font-size: 20px;
+  font-weight: 300;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.energy-node-value small { margin-left: 5px; font-size: 13px; color: var(--text-primary); }
+.energy-node.is-problem .energy-node-top,
+.energy-node.is-problem .energy-node-value { color: var(--problem); }
+.energy-node.is-problem .energy-node-value small { color: var(--problem); }
+
+.energy-chart { display: block; width: 100%; height: 130px; }
+.energy-chart path { fill: none; }
+.energy-chart .curve-solar-area { fill: var(--light); fill-opacity: 0.28; }
+.curve-solar { stroke: var(--light); stroke-width: 2; stroke-linejoin: round; }
+.curve-consumption { stroke: var(--text-primary); stroke-opacity: 0.7; stroke-width: 1.5; stroke-linejoin: round; }
+.curve-now { stroke: var(--text-muted); stroke-opacity: 0.6; stroke-width: 1; stroke-dasharray: 3 4; }
+.curve-base { stroke: var(--border-default); stroke-width: 1; }
+
+.energy-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.energy-legend {
+  display: flex;
+  gap: 18px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.energy-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.energy-legend i { width: 14px; height: 3px; border-radius: 2px; }
+.energy-legend i.solar { background: var(--light); }
+.energy-legend i.consumption { background: color-mix(in srgb, var(--text-primary) 70%, transparent); }
+
+/* Last-known figures of an energy system that cannot be reached never look live. */
+.energy.unreachable .energy-big,
+.energy.unreachable .energy-side,
+.energy.unreachable .energy-flow,
+.energy.unreachable .energy-chart { opacity: 0.45; }
+.energy.unreachable .energy-big { color: var(--text-primary); }
+
+/* ---- spare power ----------------------------------------------------------------------------- */
+
+.spare {
+  --scale-height: 30px;
+  position: relative;
+  overflow: hidden;
+  height: 116px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+/* Enough to charge: the one place the dashboard is green. */
+.spare.enough {
+  border-color: color-mix(in srgb, var(--good) 75%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--good) 35%, transparent),
+    0 0 34px color-mix(in srgb, var(--good) 34%, transparent);
+}
+
+.spare-seg { position: absolute; top: 0; bottom: 0; }
+.spare-seg.to-battery, .spare-key i.to-battery { background: color-mix(in srgb, var(--light) 34%, transparent); }
+.spare-seg.to-grid, .spare-key i.to-grid { background: color-mix(in srgb, var(--text-primary) 22%, transparent); }
+.spare-seg.from-grid, .spare-key i.from-grid { background: color-mix(in srgb, var(--problem) 42%, transparent); }
+.spare-seg.from-battery, .spare-key i.from-battery { background: color-mix(in srgb, var(--text-primary) 16%, transparent); }
+
+.spare-main {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: calc(100% - var(--scale-height));
+  padding: 10px 22px 0;
+}
+
+.spare-icon { display: inline-flex; flex-shrink: 0; color: var(--light); }
+.spare.idle .spare-icon { color: var(--text-primary); }
+.spare.buying .spare-icon { color: var(--problem); }
+
+.spare-text { flex: 1; min-width: 0; overflow: hidden; }
+.spare-title { display: block; font-size: 16px; font-weight: 500; white-space: nowrap; }
+
+.spare-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  /* One line of key is kept when there is nothing to name, so the title does not move. */
+  min-height: 19px;
+  font-size: 13px;
+}
+
+.spare-key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* The swatch sits on the card or on a segment; a hairline keeps it visible on its own colour. */
+.spare-key i { width: 10px; height: 10px; flex-shrink: 0; border-radius: 3px; box-shadow: 0 0 0 1px var(--border-default); }
+
+/* The figure keeps the card's own ground under it, so a fill that reaches this far never runs
+   behind the accent colours (see the contrast table in frontend/README.md). */
+.spare-value {
+  flex-shrink: 0;
+  margin-right: -10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.spare-value b {
+  display: block;
+  font-size: 34px;
+  font-weight: 300;
+  line-height: 1;
+  color: var(--light);
+  font-variant-numeric: tabular-nums;
+}
+
+.spare.idle .spare-value b { color: var(--text-primary); }
+.spare.buying .spare-value b { color: var(--problem); }
+.spare-value small { margin-left: 5px; font-size: 15px; color: var(--text-muted); }
+.spare-line { display: block; margin-top: 4px; font-size: 13px; color: var(--text-primary); }
+.spare.enough .spare-line { color: var(--good); }
+
+.spare-scale {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--scale-height);
+}
+
+.spare-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--text-primary) 55%, transparent);
+}
+
+.spare-mark em {
+  position: absolute;
+  left: 6px;
+  bottom: 7px;
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Last-known figures of an energy system that cannot be reached never look live. */
+.spare.unreachable .spare-main,
+.spare.unreachable .spare-seg { opacity: 0.45; }
+
+.spare-mark.end { background: none; }
+.spare-mark.end em { left: auto; right: 14px; }
+
+/* ---- cars ------------------------------------------------------------------------------------ */
+
+.car {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  height: 148px;
+  padding: 18px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.car > div { position: relative; }
+
+.car-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--text-primary);
+  opacity: 0.14;
+}
+
+.car-pending {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--pending);
+  opacity: 0.4;
+}
+
+.car-top { display: flex; align-items: center; gap: 10px; }
+
+.car-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.car-level {
+  flex-shrink: 0;
+  font-size: 30px;
+  font-weight: 300;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.car-status {
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.car-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  /* Two lines are kept, so a car that says little is as tall as one that says everything. */
+  height: 38px;
+  align-content: flex-end;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.car-meta span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+
+/* Last-known values of a car that cannot be reached never look live. */
+.car.unreachable .car-status { color: var(--problem); font-weight: 500; }
+.car.unreachable .car-top,
+.car.unreachable .car-meta { opacity: 0.5; }
+.car.unreachable .car-fill { opacity: 0.07; }
+
+/* ---- calendar -------------------------------------------------------------------------------- */
+
+.agenda-day + .agenda-day { margin-top: 16px; }
+
+.agenda-day-head {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.agenda-day-head b { margin-right: 8px; font-size: 15px; font-weight: 500; color: var(--text-primary); }
+
+.agenda-list { list-style: none; }
+
+.agenda-event {
+  display: grid;
+  grid-template-columns: 54px 4px minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+  min-height: 52px;
+  padding: 6px 0;
+}
+
+.agenda-event + .agenda-event { border-top: 1px solid var(--border-subtle); }
+
+.agenda-event time {
+  padding-top: 2px;
+  font-size: 14px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.agenda-event time small { display: block; font-size: 12px; }
+.agenda-event i { border-radius: 2px; background: var(--c); }
+.agenda-event div { min-width: 0; }
+
+.agenda-event strong,
+.agenda-event span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agenda-event strong { font-weight: 500; }
+.agenda-event span { font-size: 13px; color: var(--text-muted); }
+.agenda-event.now strong { color: var(--light); }
+.agenda-event.now span { color: var(--text-primary); }
+/* Over for today: inactive content. */
+.agenda-event.past { opacity: 0.45; }
+
+.agenda-free {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.agenda-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.agenda-key span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.agenda-key i { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: var(--c); }
+.agenda-stale { margin-top: 10px; font-size: 13px; color: var(--problem); }
+
+/* ---- phone ----------------------------------------------------------------------------------- */
+
+@media (max-width: 860px) {
+  /* One column: notices, energy, spare power, cars, calendar. */
+  .dash-grid.calendar-side,
+  .dash-grid.cars-side { grid-template-columns: minmax(0, 1fr); }
+  .dash-grid.calendar-side .dash-side { order: 0; }
+  .dash-cars { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 768px) {
+  .dash-grid,
+  .dash-col,
+  .dash-cars,
+  .notices { gap: 12px; }
+  .notices { margin-bottom: 12px; }
+  .widget { padding: 18px 18px 20px; }
+
+  /* The button gets a row of its own, as wide as the notice: a thumb reaches it on either side. */
+  .notice { flex-wrap: wrap; gap: 12px 14px; padding: 14px 16px; }
+  .notice-text { flex-basis: calc(100% - 40px); }
+  .notice-action { flex: 1 0 100%; }
+
+  .energy-big { font-size: 44px; }
+  .energy-now { min-height: 69px; }
+  .energy-side b { font-size: 20px; }
+  /* House and grid side by side, the battery as a gauge across the full width under them. */
+  .energy-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .energy-node.battery { grid-column: 1 / -1; order: 1; }
+
+  /* The key takes two lines here, one per segment. */
+  .spare { height: 132px; }
+  .spare-main { gap: 12px; padding: 10px 16px 0; }
+  .spare-keys { flex-direction: column; flex-wrap: nowrap; min-height: 38px; }
+  /* A single long key ("to the grid, battery full") may use the second line. */
+  .spare-key { align-items: baseline; white-space: normal; line-height: 19px; }
+  .spare-key i { transform: translateY(1px); }
+  .spare-value b { font-size: 30px; }
+  .spare-mark.end em { right: 12px; }
+}

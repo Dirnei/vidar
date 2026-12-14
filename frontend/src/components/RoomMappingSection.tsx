@@ -11,7 +11,6 @@ const fieldLabelStyle: React.CSSProperties = {
   fontSize: 11,
   fontWeight: 600,
   color: 'var(--text-muted)',
-  textTransform: 'uppercase',
   letterSpacing: '0.06em',
   display: 'block',
   marginBottom: 5,

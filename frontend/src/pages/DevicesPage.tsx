@@ -4,7 +4,7 @@ import type { Device, Room, ActiveFilters, FilterSection } from '../types';
 import { getDevices, getRooms } from '../api/client';
 import { subscribeDeviceHealth, subscribeDeviceState, subscribePluginHealth } from '../api/sse';
 import { useCoalescedReload } from '../utils/coalesce';
-import { DeviceRow } from '../components/DeviceRow';
+import { DeviceCard } from '../controls/DeviceCard';
 import { FilterPanel, MobileFilterDrawer } from '../components/FilterPanel';
 
 // Effective health for filtering/labeling; falls back to the legacy online flag.
@@ -203,9 +203,7 @@ export function DevicesPage() {
     return (
       <div className="content-with-filters">
         <div className="main-inner">
-          <div style={{ color: 'var(--text-muted)', padding: 24, fontFamily: 'var(--font-body)' }}>
-            Loading devices…
-          </div>
+          <div className="page-loading">Loading…</div>
         </div>
       </div>
     );
@@ -231,7 +229,7 @@ export function DevicesPage() {
       <div className="main-inner">
         <div className="page-content">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
-            <div className="page-title" style={{ marginBottom: 0 }}>All Devices</div>
+            <div className="page-title" style={{ marginBottom: 0 }}>All devices</div>
             <button
               className="btn-secondary filter-toggle-btn"
               onClick={() => setDrawerOpen(true)}
@@ -250,23 +248,13 @@ export function DevicesPage() {
               {devices.length === 0 ? 'No devices found.' : 'No devices match your filter.'}
             </div>
           ) : (
-            <div
-              style={{
-                background: 'var(--bg-elevated)',
-                border: '1px solid var(--border-subtle)',
-                borderRadius: 'var(--radius-lg)',
-                padding: '4px 20px',
-                boxShadow: 'var(--shadow-card)',
-              }}
-            >
+            <div className="card-grid">
               {filtered.map((d) => (
-                <DeviceRow
+                <DeviceCard
                   key={d.id}
                   device={d}
-                  showRoom
-                  rooms={rooms}
-                  onStateChange={loadData}
-                  groupLabel={d.groupName ? `Group: ${d.groupName}` : undefined}
+                  caption={d.groupName ? `${d.roomName}, in ${d.groupName}` : d.roomName}
+                  onChanged={loadData}
                 />
               ))}
             </div>
