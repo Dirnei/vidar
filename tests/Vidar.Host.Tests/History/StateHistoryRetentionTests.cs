@@ -125,6 +125,28 @@ public sealed class StateHistoryRetentionTests : IDisposable
         Assert.Equal(at, read[1].Timestamp);
     }
 
+    [MongoFact]
+    public async Task LastStateBefore_IsTheNewestEntryOfThatCapabilityInTheTimeLookedAt()
+    {
+        var device = Guid.NewGuid();
+        var midnight = new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc);
+        var sink = new MongoStateHistorySink(_mongo.Database);
+        await sink.RecordAsync(new RecordedValue(device, "pv", null, null, 100.0, midnight.AddHours(-5), false));
+        await sink.RecordAsync(new RecordedValue(device, "pv", null, null, 0.0, midnight.AddHours(-3), false));
+        await sink.RecordAsync(new RecordedValue(device, "home", null, null, 400.0, midnight.AddHours(-1), false));
+        await sink.RecordAsync(new RecordedValue(device, "pv", null, null, 50.0, midnight, false));
+        await sink.RecordAsync(new RecordedValue(Guid.NewGuid(), "pv", null, null, 7.0, midnight.AddHours(-2), false));
+        var history = new MongoHistoryRepository(_mongo.Database);
+
+        var last = await history.GetLastStateBeforeAsync(device, "pv", midnight, midnight.AddDays(-3));
+        Assert.Equal(0.0, last!.Value);
+        Assert.Equal(midnight.AddHours(-3), last.Timestamp);
+
+        // Not looked for further back than asked.
+        Assert.Null(await history.GetLastStateBeforeAsync(device, "pv", midnight, midnight.AddHours(-2)));
+        Assert.Null(await history.GetLastStateBeforeAsync(device, "battery", midnight, midnight.AddDays(-3)));
+    }
+
     /// <summary>
     /// The real thing: MongoDB's expiry task runs once a minute, so this waits for up to two runs.
     /// </summary>

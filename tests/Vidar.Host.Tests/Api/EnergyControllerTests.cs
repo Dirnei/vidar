@@ -156,8 +156,12 @@ public sealed class EnergyControllerTests : TestKit
 
         Assert.Equal(15, json.GetProperty("intervalMinutes").GetInt32());
         Assert.Equal(new DateTimeOffset(2026, 6, 14, 22, 0, 0, TimeSpan.Zero), json.GetProperty("start").GetDateTimeOffset());
-        // 5 kW for a quarter of an hour.
-        Assert.Equal(1.25, json.GetProperty("producedKwh").GetDouble());
+        // The value the day starts with is looked for before midnight, for both capabilities.
+        await _historyRepo.Received(1).GetLastStateBeforeAsync(system.Id, "pv", Utc(22, 0, day: 14), Arg.Any<DateTime>());
+        await _historyRepo.Received(1).GetLastStateBeforeAsync(system.Id, "home", Utc(22, 0, day: 14), Arg.Any<DateTime>());
+
+        // 4 kW from 12:01 to 12:09, then 6 kW until now (14:00).
+        Assert.Equal(11.63, json.GetProperty("producedKwh").GetDouble());
 
         var points = json.GetProperty("points").EnumerateArray().ToList();
         Assert.Equal(57, points.Count);
@@ -166,13 +170,32 @@ public sealed class EnergyControllerTests : TestKit
         Assert.Equal(0, points[0].GetProperty("solarW").GetInt32());
         Assert.Equal(410, points[0].GetProperty("consumptionW").GetInt32());
 
-        // Nothing recorded between 00:15 and 00:30: no value, not zero.
-        Assert.Equal(JsonValueKind.Null, points[1].GetProperty("solarW").ValueKind);
-        Assert.Equal(JsonValueKind.Null, points[1].GetProperty("consumptionW").ValueKind);
+        // Nothing recorded between 00:15 and 00:30: the values did not change.
+        Assert.Equal(0, points[1].GetProperty("solarW").GetInt32());
+        Assert.Equal(420, points[1].GetProperty("consumptionW").GetInt32());
 
         Assert.Equal(new DateTimeOffset(2026, 6, 15, 10, 0, 0, TimeSpan.Zero), points[48].GetProperty("t").GetDateTimeOffset());
-        Assert.Equal(5000, points[48].GetProperty("solarW").GetInt32());
-        Assert.Equal(1500, points[48].GetProperty("consumptionW").GetInt32());
+        // 12:00 to 12:15, weighted by time: 0 W for one minute, 4 kW for eight, 6 kW for six;
+        // 420 W for three minutes, 1.5 kW for twelve.
+        Assert.Equal(4533, points[48].GetProperty("solarW").GetInt32());
+        Assert.Equal(1284, points[48].GetProperty("consumptionW").GetInt32());
+    }
+
+    [Fact]
+    public async Task Today_StartsWithTheLastValueRecordedBeforeMidnight()
+    {
+        var system = EnergyFakes.EnergySystem();
+        await _deviceRepo.CreateAsync(system);
+        _historyRepo.GetStateSeriesAsync(system.Id, Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<DateTime>(), Arg.Any<DateTime>())
+            .Returns([]);
+        // Solar went to 0 W at 21:30 local yesterday and has not changed since.
+        _historyRepo.GetLastStateBeforeAsync(system.Id, "pv", Utc(22, 0, day: 14), Arg.Any<DateTime>())
+            .Returns(Entry(system.Id, "pv", 0, Utc(19, 30, day: 14)));
+
+        var points = Json(await Controller().GetToday()).GetProperty("points").EnumerateArray().ToList();
+
+        Assert.All(points, p => Assert.Equal(0, p.GetProperty("solarW").GetInt32()));
+        Assert.All(points, p => Assert.Equal(JsonValueKind.Null, p.GetProperty("consumptionW").ValueKind));
     }
 
     [Fact]

@@ -271,13 +271,20 @@ change a few times a day at most and say what was printed when.
 - **Tests against a database** use a throwaway database on the server in `VIDAR_TEST_MONGO`
   (default the development stack's MongoDB) and are skipped when none answers.
 
-### Found during implementation, not decided
+### The energy dashboard reads the history
 
-- **The energy dashboard reads the history.** "No chart reads the history" (Context, Risks) was
-  true on 2026-12-06; `GET /api/energy/today` now averages the recorded samples per 15 minutes.
-  With "only on change" an interval in which a value did not change has no sample and shows as a
-  gap (solar at 0 W overnight), and the averages weight changes, not time. The curve has to carry
-  the last value forward, including the last one before midnight. Not done in this change yet.
+"No chart reads the history" (Context, Risks) was true on 2026-12-06; `GET /api/energy/today` has
+since been added and averaged the recorded samples per 15 minutes. With "only on change" an
+interval in which a value did not change has no sample (solar at 0 W overnight), and a plain
+average weights changes, not time. Decided with the owner on 2026-12-15 and done in this change:
+
+- `EnergyCurve` treats an entry as the value from its report time until the next entry. An
+  interval's average is weighted by how long each value stood, a value is carried through
+  intervals without an entry, and the energy produced is power times the time it stood.
+- The value in effect at midnight is the last one recorded before it
+  (`IHistoryRepository.GetLastStateBeforeAsync`, looked for up to three days back).
+- A point is null only before the first known value. Carrying forward cannot tell "unchanged"
+  from "the energy system was unreachable"; the curve shows the last value in both cases.
 
 ## Open Questions
 

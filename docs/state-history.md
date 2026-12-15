@@ -12,7 +12,9 @@ first value of a capability is always recorded, and a host restart records nothi
 did not change (the persisted current state is the starting point).
 
 A reader of the history therefore has to carry the last value forward: no entry between two points
-in time means "unchanged", not "no data".
+in time means "unchanged", not "no data". The energy dashboard's curve of today does this
+(`EnergyCurve`): each value counts for as long as it stood, and the day starts with the last value
+recorded before midnight (`IHistoryRepository.GetLastStateBeforeAsync`).
 
 Values and health reports for an id that is no accepted device are discarded: not stored, not
 recorded, not sent to browsers. A device that is accepted after it already reported is picked up

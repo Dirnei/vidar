@@ -32,6 +32,9 @@ public sealed class EnergyController : ControllerBase
         _logger = logger;
     }
 
+    // How far before midnight the value the day starts with is looked for.
+    private static readonly TimeSpan CarryOverLookBack = TimeSpan.FromDays(3);
+
     [HttpGet("summary")]
     public async Task<IActionResult> GetSummary()
     {
@@ -69,6 +72,14 @@ public sealed class EnergyController : ControllerBase
         var start = EnergyCurve.LocalMidnight(now, zone);
         var entries = await _historyRepo.GetStateSeriesAsync(
             system.Id, [solar.Key, consumption.Key], start.UtcDateTime, now.UtcDateTime);
+        // The history holds changes: what was in effect at midnight is the last value recorded
+        // before it. Looked for no further back than a few days, so the search stays short.
+        foreach (var key in new[] { solar.Key, consumption.Key }.Distinct())
+        {
+            var before = await _historyRepo.GetLastStateBeforeAsync(
+                system.Id, key, start.UtcDateTime, start.UtcDateTime - CarryOverLookBack);
+            if (before is not null) entries.Add(before);
+        }
 
         IEnumerable<(DateTimeOffset At, double Watts)> Series(CapabilityDescriptor capability)
         {
