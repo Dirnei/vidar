@@ -247,12 +247,16 @@ public sealed class EnergyAdvisorActor : ReceiveActor, IWithTimers
     {
         Guid? systemId = null;
         EnergyFlows? flows = null;
+        var inverterLimitW = EnergySystemSettings.DefaultInverterLimitW;
         foreach (var device in _devices.Values.Where(d => EnergyDeviceReader.IsEnergySystem(d.Config)).OrderBy(d => d.Config.Id))
         {
             if (!Reachable(device)) continue;
             flows = EnergyDeviceReader.ReadFlows(device.Config, device.State);
             if (flows is null) continue;
             systemId = device.Config.Id;
+            // A setting of the device; read with the device list, so a change shows with the
+            // next tick.
+            inverterLimitW = EnergyDeviceReader.InverterLimitW(device.Config);
             break;
         }
 
@@ -262,7 +266,7 @@ public sealed class EnergyAdvisorActor : ReceiveActor, IWithTimers
             .Select(d => EnergyDeviceReader.ReadVehicle(d.Config, d.State))
             .ToList();
 
-        _summary = _advisor.Evaluate(systemId, flows, vehicles);
+        _summary = _advisor.Evaluate(systemId, flows, vehicles) with { InverterLimitW = inverterLimitW };
         PublishIfChanged();
     }
 
@@ -302,7 +306,7 @@ public sealed class EnergyAdvisorActor : ReceiveActor, IWithTimers
         return string.Join("|",
             s.EnergySystemId, Step(s.SolarW), Step(s.HouseW), Step(s.ConsumptionW), Step(s.BatteryW), s.BatteryLevel,
             Step(s.GridW), Step(s.SpareW), Step(s.ToBatteryW), Step(s.ToGridW), Step(s.FromGridW), Step(s.FromBatteryW),
-            s.SpareAmps, s.Enough, s.MainSource, advice);
+            s.SpareAmps, s.Enough, s.MainSource, s.InverterLimitW, advice);
     }
 
     private sealed class Tracked(DeviceConfiguration config)

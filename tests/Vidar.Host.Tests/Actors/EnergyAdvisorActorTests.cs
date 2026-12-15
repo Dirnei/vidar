@@ -347,4 +347,68 @@ public sealed class EnergyAdvisorActorTests : TestKit
 
         Assert.Equal(9000, Summary(actor).SolarW);
     }
+
+    // --- The inverter limit: a setting of the energy system device ---------------------------
+
+    [Fact]
+    public void InverterLimit_IsTwelveKilowatts_WhileItIsNotSet()
+    {
+        AddEnergySystem(EnergyFakes.EnergyState(solar: 3000, consumption: 1000));
+
+        var summary = AwaitSummary(CreateActor(), s => s.Available);
+
+        Assert.Equal(12000, summary.InverterLimitW);
+    }
+
+    [Fact]
+    public void InverterLimit_IsWhatTheUserSet()
+    {
+        var system = EnergyFakes.EnergySystem();
+        system.Settings[EnergySystemSettings.InverterLimitKw] = "10";
+        _deviceRepo.CreateAsync(system);
+        _stored[system.Id] = EnergyFakes.Stored(system.Id, EnergyFakes.EnergyState(solar: 3000, consumption: 1000));
+
+        var summary = AwaitSummary(CreateActor(), s => s.Available);
+
+        Assert.Equal(10000, summary.InverterLimitW);
+    }
+
+    [Fact]
+    public void InverterLimit_ChangedWhileRunning_ShowsWithoutARestart_AndIsToldToClients()
+    {
+        var system = AddEnergySystem(EnergyFakes.EnergyState(solar: 3000, consumption: 1000));
+        var changes = CreateTestProbe();
+        DistributedPubSub.Get(Sys).Mediator.Tell(new Subscribe(EnergyAdvisorActor.ChangesTopic, changes.Ref), changes.Ref);
+        changes.ExpectMsg<SubscribeAck>();
+        var actor = Sys.ActorOf(EnergyAdvisorActor.Props(
+            _deviceRepo, _stateRepo, null,
+            time: _time, tickInterval: TimeSpan.FromMilliseconds(200), settleDelay: TimeSpan.Zero, minPublishInterval: TimeSpan.Zero));
+        AwaitSummary(actor, s => s.Available && s.InverterLimitW == 12000);
+        changes.ExpectMsg<EnergySummaryChanged>(TimeSpan.FromSeconds(5));
+
+        // The user saves the setting on the device page.
+        system.Settings[EnergySystemSettings.InverterLimitKw] = "8.5";
+        _deviceRepo.UpdateAsync(system);
+
+        AwaitSummary(actor, s => s.InverterLimitW == 8500);
+        changes.ExpectMsg<EnergySummaryChanged>(TimeSpan.FromSeconds(5));
+    }
+
+    [Theory]
+    [InlineData(null, 12000)]
+    [InlineData("", 12000)]
+    [InlineData("abc", 12000)]
+    [InlineData("0", 12000)]
+    [InlineData("-3", 12000)]
+    [InlineData("NaN", 12000)]
+    [InlineData("10", 10000)]
+    [InlineData(" 12.5 ", 12500)]
+    [InlineData("7,2", 7200)]
+    public void InverterLimit_IsReadLeniently(string? setting, int expectedWatts)
+    {
+        var system = EnergyFakes.EnergySystem();
+        if (setting is not null) system.Settings[EnergySystemSettings.InverterLimitKw] = setting;
+
+        Assert.Equal(expectedWatts, EnergyDeviceReader.InverterLimitW(system));
+    }
 }

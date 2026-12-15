@@ -25,6 +25,18 @@ public sealed class PluginManifestTests
     }
 
     [Fact]
+    public void Manifest_DeviceSettings_OfferTheInverterLimit()
+    {
+        var limit = Assert.Single(Manifest.DeviceSettings!);
+
+        Assert.Equal(Vidar.Core.Model.EnergySystemSettings.InverterLimitKw, limit.Key);
+        Assert.Equal("inverterLimitKw", limit.Key);
+        Assert.Equal(PluginFieldType.Number, limit.Type);
+        Assert.Equal("12", limit.DefaultValue);
+        Assert.False(limit.IsSecret);
+    }
+
+    [Fact]
     public void Manifest_Actions()
     {
         Assert.Equal(Array.Empty<string>(), Manifest.Actions.Select(a => a.Id));

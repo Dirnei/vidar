@@ -44,7 +44,14 @@ public sealed class E3dcBridgeActor : PluginActorBase
             new("rscpKey", "RSCP Encryption Key", PluginFieldType.Password),
             new("pollingInterval", "Polling Interval (seconds)"),
         },
-        new List<PluginAction>());
+        new List<PluginAction>(),
+        // What the platform cannot ask the device: the dashboard's power card takes its scale
+        // from the inverter's limit (see EnergySystemSettings).
+        new List<PluginField>
+        {
+            new(Vidar.Core.Model.EnergySystemSettings.InverterLimitKw, "Inverter limit (kW)", PluginFieldType.Number,
+                DefaultValue: "12", Help: "The most power the inverter can deliver to the house."),
+        });
 
     protected override PluginManifest Manifest => ManifestDefinition;
 

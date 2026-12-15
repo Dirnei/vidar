@@ -25,6 +25,12 @@ public sealed record EnergySummary(
     string? MainSource,
     IReadOnlyList<ChargingAdvice> Advice)
 {
+    /// <summary>
+    /// The most power the inverter can deliver to the house, in watts: a setting of the energy
+    /// system device (<see cref="Vidar.Core.Model.EnergySystemSettings"/>), 12 kW while it is not set.
+    /// </summary>
+    public int InverterLimitW { get; init; } = Vidar.Core.Model.EnergySystemSettings.DefaultInverterLimitW;
+
     public static EnergySummary Unavailable { get; } = new(
         false, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, []);
 }

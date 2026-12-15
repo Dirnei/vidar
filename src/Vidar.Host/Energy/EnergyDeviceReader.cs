@@ -19,6 +19,20 @@ public static class EnergyDeviceReader
     public static bool IsVehicle(DeviceConfiguration device) =>
         DeviceClassResolver.Resolve(device) == DeviceClasses.Vehicle;
 
+    /// <summary>
+    /// The inverter limit the user set for an energy system, in watts. The setting is text in
+    /// kilowatts; missing, not a number or not above zero gives the default.
+    /// </summary>
+    public static int InverterLimitW(DeviceConfiguration device)
+    {
+        if (device.Settings.TryGetValue(EnergySystemSettings.InverterLimitKw, out var raw)
+            && double.TryParse(raw?.Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var kilowatts)
+            && double.IsFinite(kilowatts) && kilowatts > 0)
+            return (int)Math.Round(kilowatts * 1000);
+        return EnergySystemSettings.DefaultInverterLimitW;
+    }
+
     public static CapabilityDescriptor? Capability(DeviceConfiguration device, string type) =>
         device.Capabilities.FirstOrDefault(c => c.Type == type);
 
