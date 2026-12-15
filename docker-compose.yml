@@ -325,6 +325,24 @@ services:
     ports:
       - "4002:4002/udp"
 
+  vidar-comm-caldav:
+    build:
+      context: .
+      dockerfile: src/Vidar.Communication.CalDav/Dockerfile
+    depends_on:
+      lighthouse:
+        condition: service_started
+      vidar-host:
+        condition: service_healthy
+    restart: unless-stopped
+    # Calendars of one CalDAV account, read over HTTPS straight from the server (outbound only);
+    # no sidecar, no EMQX. TZ decides which day is "today" for a calendar's values.
+    environment:
+      - VIDAR_CLUSTER_SEED=lighthouse:4053
+      - VIDAR_HOSTNAME=vidar-comm-caldav
+      - VIDAR_AKKA_PORT=4072
+      - TZ=${TZ:-Europe/Vienna}
+
   dreo2mqtt:
     build:
       context: ./tools/dreo2mqtt

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <UserSecretsId>dotnet-Vidar.Communication.CalDav-5b0e8f3a-6c2d-4e19-9f47-caldav000001</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Akka.Cluster.Hosting" Version="1.5.68" />
+    <PackageReference Include="Akka.Cluster.Tools" Version="1.5.68" />
+    <PackageReference Include="Akka.Hosting" Version="1.5.68" />
+    <PackageReference Include="Akka.Remote.Hosting" Version="1.5.68" />
+    <PackageReference Include="Ical.Net" Version="5.2.4" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Vidar.Core\Vidar.Core.csproj" />
+  </ItemGroup>
+</Project>

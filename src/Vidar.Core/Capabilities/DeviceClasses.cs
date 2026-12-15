@@ -26,5 +26,6 @@ public static class DeviceClasses
     public const string NetworkSwitch = "network_switch";
     public const string NetworkRouter = "network_router";
     public const string NetworkAccessPoint = "network_access_point";
+    public const string Calendar = "calendar";
     public const string Unknown = "unknown";
 }

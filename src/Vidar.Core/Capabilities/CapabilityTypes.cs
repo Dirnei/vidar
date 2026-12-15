@@ -83,4 +83,12 @@ public static class CapabilityTypes
     public const string VehicleLocked = "vehicle.locked";
     public const string VehicleInsideTemperature = "vehicle.inside_temperature";
     public const string VehiclePrefix = "vehicle.";
+
+    // A calendar's values, whichever integration it comes from.
+    public const string CalendarEventActive = "calendar.event_active";
+    public const string CalendarNextEvent = "calendar.next_event";
+    // The start of the next event as an ISO 8601 instant; empty when nothing is ahead.
+    public const string CalendarNextStart = "calendar.next_start";
+    public const string CalendarEventsToday = "calendar.events_today";
+    public const string CalendarPrefix = "calendar.";
 }

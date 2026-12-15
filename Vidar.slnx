@@ -6,6 +6,7 @@
     <Project Path="src/Vidar.Communication.UniFi/Vidar.Communication.UniFi.csproj" />
     <Project Path="src/Vidar.Communication.Dyson/Vidar.Communication.Dyson.csproj" />
     <Project Path="src/Vidar.Communication.Bambu/Vidar.Communication.Bambu.csproj" />
+    <Project Path="src/Vidar.Communication.CalDav/Vidar.Communication.CalDav.csproj" />
     <Project Path="src/Vidar.Communication.Dreo/Vidar.Communication.Dreo.csproj" />
     <Project Path="src/Vidar.Communication.Loxone/Vidar.Communication.Loxone.csproj" />
     <Project Path="src/Vidar.Communication.Spotify/Vidar.Communication.Spotify.csproj" />
@@ -20,6 +21,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Vidar.Communication.Dyson.Tests/Vidar.Communication.Dyson.Tests.csproj" />
     <Project Path="tests/Vidar.Communication.Bambu.Tests/Vidar.Communication.Bambu.Tests.csproj" />
+    <Project Path="tests/Vidar.Communication.CalDav.Tests/Vidar.Communication.CalDav.Tests.csproj" />
     <Project Path="tests/Vidar.Communication.Dreo.Tests/Vidar.Communication.Dreo.Tests.csproj" />
     <Project Path="tests/Vidar.Communication.Loxone.Tests/Vidar.Communication.Loxone.Tests.csproj" />
     <Project Path="tests/Vidar.Communication.Spotify.Tests/Vidar.Communication.Spotify.Tests.csproj" />
