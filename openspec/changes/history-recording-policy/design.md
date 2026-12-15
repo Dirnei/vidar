@@ -218,6 +218,67 @@ Other integrations need nothing: "only on change" already removes their repeats.
 Rollback: before step 4 the rename can be reversed. The code change itself is reversible by
 deploying the previous build; entries not written in between are not recoverable.
 
+## As built
+
+### Bambu declarations (D7)
+
+Declared in `BambuStateMapper.HistoryOf`:
+
+| Capability | Declaration | Why |
+|---|---|---|
+| `nozzle_diameter` | no history | fixed until the hardware is changed |
+| `ams_tray_<n>_type`, `ams_tray_<n>_color` | no history | describes what is loaded, not a measurement |
+| `nozzle_temp` | tolerance 2 °C, interval 30 s | wobbles around its target |
+| `bed_temp` | tolerance 1 °C, interval 30 s | same |
+| `chamber_temp` | tolerance 1 °C, interval 60 s | same, slower |
+| `fan_cooling`, `fan_aux`, `fan_chamber` | interval 30 s | switched back and forth within a layer |
+| `layer_current` | interval 60 s | ticks while a job runs |
+| `time_remaining` | interval 300 s | ticks while a job runs |
+| `wifi_signal` | interval 300 s | text ("-52dBm") that changes with every report; a tolerance cannot apply |
+
+Not declared, so recorded on every change: `state`, `progress` (whole percent, at most about 100
+entries per job), `layer_total`, `job_name`, `print_speed_profile`, `nozzle_target`, `bed_target`,
+`light_chamber`, `has_error`, `hms_error`, `print_error`, `ams_active_tray`, `ams_tray_<n>_remain`.
+Of the values D7 names as candidates for "no history", job name and speed profile keep one: they
+change a few times a day at most and say what was printed when.
+
+### Differences from the decisions above
+
+- **A running twin learns about a changed declaration (not in D2).** A twin reads its device
+  configuration once. Without more, a declaration a worker announces after the host started would
+  only apply after the next host restart, and until then the Mongo sink would mark the weather
+  station's entries as expiring. When the discovery manager syncs changed capabilities to an
+  accepted device it now sends the twin a host-local `ReloadDeviceConfiguration`. The capability
+  signature that detects "changed" includes the history declaration.
+- **`RecordedValue` carries `KeepForever`** besides device id, capability key, type, unit, value
+  and time (D3), so the Mongo sink can leave the marker off without knowing the device.
+- **The marker is written by a document type of the sink** (`StateHistoryDocument`), not added to
+  `StateHistoryEntry`: what the history API returns is unchanged. `Expires` is `true` or absent.
+- **`IHistoryRepository.AddStateEntryAsync` is gone.** The sink is the only writer; the repository
+  reads state history and still writes command history.
+- **A changed retention period is applied with `collMod`**, which changes the index in place.
+- **The copy keeps each entry's `_id` (D6).** Resuming re-reads from the newest copied time of a
+  device inclusively and ignores duplicate ids, so entries that share that millisecond are not
+  lost and nothing is copied twice. "Copied" entries are told from the host's new ones by time:
+  everything in `stateHistory_old` is older than anything recorded after the rename.
+- **The tool has the commands `dry-run`, `rename`, `copy`, `remove-orphans`, `drop-old`.** Before
+  the rename, `dry-run` reads the live collection. `--now` repeats a dry run's selection exactly.
+  Free disk space is the database server's (`dbStats`).
+- **Orphaned state documents are all whose id is not in `devices`**, including ids of devices
+  that are only discovered: accepting one creates a new id, so their state is never read.
+- **Documentation** is `docs/state-history.md` (declaration, retention setting, sink seam, the
+  cleanup steps); there was no integration or deployment document to extend.
+- **Tests against a database** use a throwaway database on the server in `VIDAR_TEST_MONGO`
+  (default the development stack's MongoDB) and are skipped when none answers.
+
+### Found during implementation, not decided
+
+- **The energy dashboard reads the history.** "No chart reads the history" (Context, Risks) was
+  true on 2026-12-06; `GET /api/energy/today` now averages the recorded samples per 15 minutes.
+  With "only on change" an interval in which a value did not change has no sample and shows as a
+  gap (solar at 0 W overnight), and the averages weight changes, not time. The curve has to carry
+  the last value forward, including the last one before midnight. Not done in this change yet.
+
 ## Open Questions
 
 - Which destination a later long-term store should get for which values (all recorded values, or
