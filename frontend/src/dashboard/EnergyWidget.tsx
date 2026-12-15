@@ -1,5 +1,6 @@
 import { Battery, House, Sun, UtilityPole } from 'lucide-react';
 import type { EnergySummary, EnergyToday } from '../types';
+import { batteryLevelColor } from './batteryLevel';
 import { buildCurve, CURVE_HEIGHT, CURVE_WIDTH } from './curve';
 import { kw, negligible } from './format';
 
@@ -51,17 +52,25 @@ export function EnergyWidget({ summary, today, systemName, unreachable, now }: P
           <div className="energy-node-value">{kw(summary.houseW ?? summary.consumptionW ?? 0)}<small>kW</small></div>
         </div>
         <div className="energy-node battery">
-          {level != null && <span aria-hidden className="energy-node-fill" style={{ width: `${Math.max(0, Math.min(100, level))}%` }} />}
+          {level != null && (
+            <span
+              aria-hidden
+              className="energy-node-fill"
+              style={{ width: `${Math.max(0, Math.min(100, level))}%`, background: batteryLevelColor(level) }}
+            />
+          )}
           <div className="energy-node-top"><Battery aria-hidden size={16} strokeWidth={1.6} />Battery</div>
           <div className="energy-node-value">
             {level != null ? `${Math.round(level)}%` : ''}
-            {!negligible(batteryW) && <small>{batteryW > 0 ? '+' : '−'}{kw(batteryW)} kW</small>}
+            {!negligible(batteryW) && (
+              <small className={batteryW > 0 ? 'charging' : 'discharging'}>{batteryW > 0 ? '+' : '−'}{kw(batteryW)} kW</small>
+            )}
           </div>
         </div>
         <div className={`energy-node${buying ? ' is-problem' : ''}`}>
           <div className="energy-node-top">
             <UtilityPole aria-hidden size={16} strokeWidth={1.6} />
-            {buying ? 'Bought' : feeding ? 'Feeding in' : 'Grid'}
+            {buying ? 'Import' : feeding ? 'Export' : 'Grid'}
           </div>
           <div className="energy-node-value">{kw(grid)}<small>kW</small></div>
         </div>

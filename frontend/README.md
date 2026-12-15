@@ -111,17 +111,27 @@ The text that can sit over them is measured against the blended colour:
 | content on lit `#2A2520` | pending band on a lit card (50 %) `#BBD1E4` | 9.65 |
 | muted on lit `#54493F` | pending band on a lit card (50 %) `#BBD1E4` | 5.56 |
 
-The dashboard adds one token, `--good` (`src/theme/dashboard.css`), for the outline, the glow and
-the "enough for" line of the spare power card, and draws fills behind text of its own:
+The dashboard draws the flow of energy in colours of their own (`--good`, `--battery-flow`,
+`--export` in `src/theme/global.css`) and puts fills behind text. The fill strengths of the power
+card are chosen so that its key, in the text colour, passes over every segment. The problem colour
+and the good colour do not pass over a fill, so where they are text (the title of an importing
+card, the battery tile's charging figure) they sit on a patch of the surface's own ground.
 
 | Text | Over | Ratio |
 |---|---|---|
 | good `#9CCB8F` | card `#383A3F` | 6.15 |
-| text `#F3F1ED` | spare power, into the battery (light 34 %) `#78674E` | 4.84 |
-| text `#F3F1ED` | spare power, to the grid (text 22 %) `#616265` | 5.41 |
-| text `#F3F1ED` | spare power, from the grid (problem 42 %) `#8C645F` | 4.54 |
-| text `#F3F1ED` | spare power, from the battery (text 16 %) `#56575B` | 6.40 |
-| text `#F3F1ED` | charge level of a car, battery of the energy widget (14 %) `#525457` | 6.73 |
+| text `#F3F1ED` | power card, roof (good 36 %) `#5C6E5C` | 4.85 |
+| text `#F3F1ED` | power card, battery (battery flow 34 %) `#556C7B` | 4.88 |
+| text `#F3F1ED` | power card, import (problem 42 %) `#8C645F` | 4.54 |
+| text `#F3F1ED` | power card, export, stripe (export 40 %) `#83694C` | 4.55 |
+| text `#F3F1ED` | power card, export, between stripes (export 14 %) `#524B44` | 7.60 |
+| problem `#FF9E8C` | power card, title of an importing card on its own ground `#383A3F` | 5.70 |
+| text `#F3F1ED` | battery tile, empty (red 30 %) `#7A5E5C` | 5.20 |
+| text `#F3F1ED` | battery tile, half (amber 30 %) `#766853` | 4.80 |
+| text `#F3F1ED` | battery tile, full (green 30 %) `#5C6C5D` | 4.95 |
+| good `#9CCB8F` | battery tile, charging figure on the tile's ground `#414348` | 5.35 |
+| problem `#FF9E8C` | battery tile, discharging figure on the tile's ground `#414348` | 4.96 |
+| text `#F3F1ED` | charge level of a car (14 %) `#525457` | 6.73 |
 | text `#F3F1ED` | stretch a car is charging towards (pending 40 %) `#546A81` | 4.96 |
 
 Only the full text tone is used over these fills. The accent colours do not reach 4.5:1 there

@@ -9,7 +9,7 @@ import { ChargingNotices } from '../components/ChargingNotices';
 import { CALENDAR_CLASS, longDate } from '../dashboard/agenda';
 import { isVehicle } from '../dashboard/vehicleModel';
 import { EnergyWidget } from '../dashboard/EnergyWidget';
-import { SparePowerCard } from '../dashboard/SparePowerCard';
+import { PowerCard } from '../dashboard/PowerCard';
 import { MainSource } from '../dashboard/MainSource';
 import { CarCard } from '../dashboard/CarCard';
 import { CalendarWidget } from '../dashboard/CalendarWidget';
@@ -99,7 +99,7 @@ export function DashboardPage() {
                     now={now}
                   />
                 )}
-                {hasEnergy && <SparePowerCard summary={summary} unreachable={energyUnreachable} />}
+                {hasEnergy && <PowerCard summary={summary} unreachable={energyUnreachable} />}
                 {layout !== 'cars-side' && cars}
               </div>
             )}

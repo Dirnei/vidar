@@ -366,6 +366,8 @@ export interface EnergySummary {
   /** Held for five minutes by the host; drives the green glow. */
   enough?: boolean | null;
   mainSource?: 'solar' | 'battery' | 'grid' | null;
+  /** The most the inverter can deliver to the house, in watts: the scale of the power card. */
+  inverterLimitW?: number | null;
   advice: ChargingAdvice[];
 }
 

@@ -30,6 +30,11 @@
   --pending: #7FB2E5;          /* a requested value the device has not reported yet */
   --pending-dim: rgba(127, 178, 229, 0.14);
 
+  /* Energy flows, where they are drawn (dashboard). One meaning each, like the colours above. */
+  --good: #9CCB8F;             /* the house's own roof power in use; enough to charge */
+  --battery-flow: #8CCDF0;     /* power into or out of the house battery; lighter than --pending */
+  --export: #F4B060;           /* fed into the grid (striped); demand above the inverter's limit (glow) */
+
   /* Names older components and plugin cards use; mapped onto the roles above. */
   --accent-primary: var(--light);
   --accent-primary-dim: rgba(243, 190, 108, 0.14);

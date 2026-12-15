@@ -1,12 +1,6 @@
-/* The dashboard and the charging notices. Tokens are in global.css; the one token added here is
-   --good. The rule of controls.css holds here too: a card or widget has the same size in every
-   state, and state shows as colour, fill and content inside the box. */
-
-:root {
-  /* Spare power is enough to charge a car: the glow of the spare power card and its "enough
-     for" line. Nothing else is green. */
-  --good: #9CCB8F;
-}
+/* The dashboard and the charging notices. Tokens are in global.css. The rule of controls.css holds
+   here too: a card or widget has the same size in every state, and state shows as colour, fill
+   and content inside the box. */
 
 /* ---- page ------------------------------------------------------------------------------------ */
 
@@ -221,13 +215,15 @@
   border: 1px solid var(--border-subtle);
 }
 
+/* The battery's level. Its colour is set per level (batteryLevel.ts): red when empty, through
+   amber, to green when full. */
 .energy-node-fill {
   position: absolute;
   left: 0;
   top: 0;
   bottom: 0;
   background: var(--text-primary);
-  opacity: 0.12;
+  opacity: 0.3;
 }
 
 .energy-node-top {
@@ -257,6 +253,16 @@
 .energy-node.is-problem .energy-node-top,
 .energy-node.is-problem .energy-node-value { color: var(--problem); }
 .energy-node.is-problem .energy-node-value small { color: var(--problem); }
+/* Charging or discharging. The figure can sit over the level's fill, where neither colour would
+   be readable, so it brings the tile's own ground with it. */
+.energy-node-value small.charging,
+.energy-node-value small.discharging {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-elevated));
+}
+.energy-node-value small.charging { color: var(--good); }
+.energy-node-value small.discharging { color: var(--problem); }
 
 .energy-chart { display: block; width: 100%; height: 130px; }
 .energy-chart path { fill: none; }
@@ -295,65 +301,94 @@
 .energy.unreachable .energy-chart { opacity: 0.45; }
 .energy.unreachable .energy-big { color: var(--text-primary); }
 
-/* ---- spare power ----------------------------------------------------------------------------- */
+/* ---- power card ------------------------------------------------------------------------------ */
 
-.spare {
-  --scale-height: 30px;
+/* The card's own fill is the chart: battery, roof and grid from the left, the full width standing
+   for the inverter's limit. Fill strengths are set so that the key stays readable over every
+   segment (see the contrast table in frontend/README.md). */
+.power {
   position: relative;
   overflow: hidden;
-  height: 116px;
+  height: 96px;
   border-radius: var(--radius-lg);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-card);
 }
 
-/* Enough to charge: the one place the dashboard is green. */
-.spare.enough {
+/* Enough to charge. */
+.power.enough {
   border-color: color-mix(in srgb, var(--good) 75%, transparent);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--good) 35%, transparent),
     0 0 34px color-mix(in srgb, var(--good) 34%, transparent);
 }
 
-.spare-seg { position: absolute; top: 0; bottom: 0; }
-.spare-seg.to-battery, .spare-key i.to-battery { background: color-mix(in srgb, var(--light) 34%, transparent); }
-.spare-seg.to-grid, .spare-key i.to-grid { background: color-mix(in srgb, var(--text-primary) 22%, transparent); }
-.spare-seg.from-grid, .spare-key i.from-grid { background: color-mix(in srgb, var(--problem) 42%, transparent); }
-.spare-seg.from-battery, .spare-key i.from-battery { background: color-mix(in srgb, var(--text-primary) 16%, transparent); }
+/* The house uses more than the inverter can deliver; the scale has grown past its limit. */
+.power.over {
+  border-color: color-mix(in srgb, var(--export) 80%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--export) 40%, transparent),
+    0 0 34px color-mix(in srgb, var(--export) 38%, transparent);
+}
 
-.spare-main {
+.power-seg { position: absolute; top: 0; bottom: 0; }
+.power-seg.to-battery, .power-key i.to-battery,
+.power-seg.from-battery, .power-key i.from-battery { background: color-mix(in srgb, var(--battery-flow) 34%, transparent); }
+.power-seg.roof, .power-key i.roof { background: color-mix(in srgb, var(--good) 36%, transparent); }
+.power-seg.import, .power-key i.import { background: color-mix(in srgb, var(--problem) 42%, transparent); }
+/* Fed into the grid: the one segment with a pattern. */
+.power-seg.export, .power-key i.export {
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--export) 40%, transparent) 0 3px,
+    color-mix(in srgb, var(--export) 14%, transparent) 3px 8px);
+}
+
+.power-main {
   position: relative;
   display: flex;
   align-items: center;
   gap: 14px;
-  height: calc(100% - var(--scale-height));
-  padding: 10px 22px 0;
+  height: 100%;
+  padding: 0 22px;
 }
 
-.spare-icon { display: inline-flex; flex-shrink: 0; color: var(--light); }
-.spare.idle .spare-icon { color: var(--text-primary); }
-.spare.buying .spare-icon { color: var(--problem); }
+.power-icon { display: inline-flex; flex-shrink: 0; color: var(--light); }
+/* The icon sits on the fill. The problem colour is not visible on an import segment, so an
+   importing card's icon takes the text tone and leaves the colour to the title. */
+.power.battery .power-icon,
+.power.importing .power-icon { color: var(--text-primary); }
 
-.spare-text { flex: 1; min-width: 0; overflow: hidden; }
-.spare-title { display: block; font-size: 16px; font-weight: 500; white-space: nowrap; }
+.power-text { flex: 1; min-width: 0; overflow: hidden; }
+.power-title { display: block; font-size: 16px; font-weight: 500; line-height: 22px; white-space: nowrap; }
+/* On the card's own ground the problem colour passes; over a fill it would not, so the title of
+   an importing card brings that ground with it. */
+.power.importing .power-title {
+  display: inline-block;
+  margin: 0 -6px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--problem);
+}
 
-.spare-keys {
+.power-keys {
   display: flex;
   flex-wrap: wrap;
   gap: 0 16px;
-  /* One line of key is kept when there is nothing to name, so the title does not move. */
+  /* One line of key is kept when nothing flows, so the title does not move. */
   min-height: 19px;
   font-size: 13px;
+  line-height: 19px;
 }
 
-.spare-key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.power-key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 /* The swatch sits on the card or on a segment; a hairline keeps it visible on its own colour. */
-.spare-key i { width: 10px; height: 10px; flex-shrink: 0; border-radius: 3px; box-shadow: 0 0 0 1px var(--border-default); }
+.power-key i { width: 10px; height: 10px; flex-shrink: 0; border-radius: 3px; box-shadow: 0 0 0 1px var(--border-default); }
 
-/* The figure keeps the card's own ground under it, so a fill that reaches this far never runs
-   behind the accent colours (see the contrast table in frontend/README.md). */
-.spare-value {
+/* The figure keeps the card's own ground under it, whatever fill reaches this far. */
+.power-value {
   flex-shrink: 0;
   margin-right: -10px;
   padding: 6px 10px;
@@ -363,56 +398,20 @@
   white-space: nowrap;
 }
 
-.spare-value b {
+.power-value b {
   display: block;
   font-size: 34px;
   font-weight: 300;
   line-height: 1;
-  color: var(--light);
-  font-variant-numeric: tabular-nums;
-}
-
-.spare.idle .spare-value b { color: var(--text-primary); }
-.spare.buying .spare-value b { color: var(--problem); }
-.spare-value small { margin-left: 5px; font-size: 15px; color: var(--text-muted); }
-.spare-line { display: block; margin-top: 4px; font-size: 13px; color: var(--text-primary); }
-.spare.enough .spare-line { color: var(--good); }
-
-.spare-scale {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: var(--scale-height);
-}
-
-.spare-mark {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: color-mix(in srgb, var(--text-primary) 55%, transparent);
-}
-
-.spare-mark em {
-  position: absolute;
-  left: 6px;
-  bottom: 7px;
-  font-style: normal;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
 
-/* Last-known figures of an energy system that cannot be reached never look live. */
-.spare.unreachable .spare-main,
-.spare.unreachable .spare-seg { opacity: 0.45; }
+.power-value small { margin-left: 5px; font-size: 15px; color: var(--text-muted); }
 
-.spare-mark.end { background: none; }
-.spare-mark.end em { left: auto; right: 14px; }
+/* Last-known figures of an energy system that cannot be reached never look live. */
+.power.unreachable .power-main,
+.power.unreachable .power-seg { opacity: 0.45; }
 
 /* ---- cars ------------------------------------------------------------------------------------ */
 
@@ -575,7 +574,7 @@
 /* ---- phone ----------------------------------------------------------------------------------- */
 
 @media (max-width: 860px) {
-  /* One column: notices, energy, spare power, cars, calendar. */
+  /* One column: notices, energy, power card, cars, calendar. */
   .dash-grid.calendar-side,
   .dash-grid.cars-side { grid-template-columns: minmax(0, 1fr); }
   .dash-grid.calendar-side .dash-side { order: 0; }
@@ -602,13 +601,7 @@
   .energy-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .energy-node.battery { grid-column: 1 / -1; order: 1; }
 
-  /* The key takes two lines here, one per segment. */
-  .spare { height: 132px; }
-  .spare-main { gap: 12px; padding: 10px 16px 0; }
-  .spare-keys { flex-direction: column; flex-wrap: nowrap; min-height: 38px; }
-  /* A single long key ("to the grid, battery full") may use the second line. */
-  .spare-key { align-items: baseline; white-space: normal; line-height: 19px; }
-  .spare-key i { transform: translateY(1px); }
-  .spare-value b { font-size: 30px; }
-  .spare-mark.end em { right: 12px; }
+  .power-main { gap: 12px; padding: 0 16px; }
+  .power-keys { gap: 0 12px; }
+  .power-value b { font-size: 30px; }
 }
