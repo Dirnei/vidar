@@ -9,6 +9,7 @@ using Vidar.Core.Sharding;
 using Vidar.Core.Plugins;
 using Vidar.Core.Webhooks;
 using Vidar.Host.Actors;
+using Vidar.Host.History;
 using Vidar.Host.Persistence;
 using Vidar.Host.Webhooks;
 
@@ -31,6 +32,8 @@ builder.Services.AddSingleton<IDiscoveredDeviceRepository>(new MongoDiscoveredDe
 builder.Services.AddSingleton<IDeviceStateRepository>(new MongoDeviceStateRepository(database));
 builder.Services.AddSingleton<IGroupRepository>(new MongoGroupRepository(database));
 builder.Services.AddSingleton<IHistoryRepository>(new MongoHistoryRepository(database));
+// Where recorded state values go. A further destination is one more registration here.
+builder.Services.AddSingleton<IStateHistorySink>(new MongoStateHistorySink(database));
 builder.Services.AddSingleton<IApplicationConfigRepository>(new MongoApplicationConfigRepository(database));
 builder.Services.AddSingleton<IPluginManifestRepository>(new MongoPluginManifestRepository(database));
 builder.Services.AddSingleton<IWebhookRouteCache, WebhookRouteCache>();
@@ -53,6 +56,7 @@ builder.Services.AddAkka("vidar", (configBuilder, sp) =>
     var deviceRepo = sp.GetRequiredService<IDeviceRepository>();
     var discoveredRepo = sp.GetRequiredService<IDiscoveredDeviceRepository>();
     var historyRepo = sp.GetRequiredService<IHistoryRepository>();
+    var historySinks = sp.GetServices<IStateHistorySink>().ToList();
 
     var appRepo = sp.GetRequiredService<IApplicationConfigRepository>();
     var manifestRepo = sp.GetRequiredService<IPluginManifestRepository>();
@@ -75,7 +79,7 @@ builder.Services.AddAkka("vidar", (configBuilder, sp) =>
             (system, registry, resolver) =>
             {
                 return entityId =>
-                    DeviceTwinActor.Props(entityId, stateRepo, deviceRepo, historyRepo);
+                    DeviceTwinActor.Props(entityId, stateRepo, deviceRepo, historyRepo, historySinks);
             },
             new DeviceTwinMessageExtractor(100),
             new ShardOptions
@@ -133,6 +137,16 @@ var app = builder.Build();
         app.Services.GetRequiredService<IDiscoveredDeviceRepository>());
     if (upgraded > 0)
         app.Logger.LogInformation("Upgraded capability descriptors / device class on {Count} stored devices", upgraded);
+    // VIDAR_STATE_HISTORY_RETENTION_DAYS: state history older than this is removed (default 30,
+    // 0 = keep forever). Entries of capabilities declared as kept forever never expire.
+    try
+    {
+        await StateHistoryRetention.EnsureAsync(db, StateHistoryRetention.DaysFromEnvironment(app.Logger), app.Logger);
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(ex, "Could not set up the state history retention; nothing expires until the next start");
+    }
     app.Logger.LogInformation("Command validation mode: {Mode}",
         app.Services.GetRequiredService<Vidar.Host.Api.CommandValidationOptions>().Mode);
 }

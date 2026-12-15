@@ -69,6 +69,16 @@ public static class BsonClassMapRegistration
                 cm.MapProperty(e => e.Value).SetSerializer(new ObjectSerializer(ObjectSerializer.AllAllowedTypes));
             });
 
+            // What the Mongo sink writes: the same elements as StateHistoryEntry plus the expiry
+            // marker, which is left out (not written as null) on entries that are kept forever.
+            BsonClassMap.RegisterClassMap<History.StateHistoryDocument>(cm =>
+            {
+                cm.AutoMap();
+                cm.SetIgnoreExtraElements(true);
+                cm.MapProperty(e => e.Value).SetSerializer(new ObjectSerializer(ObjectSerializer.AllAllowedTypes));
+                cm.MapProperty(e => e.Expires).SetIgnoreIfNull(true);
+            });
+
             BsonClassMap.RegisterClassMap<CommandHistoryEntry>(cm =>
             {
                 cm.AutoMap();
@@ -84,6 +94,12 @@ public static class BsonClassMapRegistration
             });
 
             BsonClassMap.RegisterClassMap<CapabilityDescriptor>(cm =>
+            {
+                cm.AutoMap();
+                cm.SetIgnoreExtraElements(true);
+            });
+
+            BsonClassMap.RegisterClassMap<CapabilityHistory>(cm =>
             {
                 cm.AutoMap();
                 cm.SetIgnoreExtraElements(true);

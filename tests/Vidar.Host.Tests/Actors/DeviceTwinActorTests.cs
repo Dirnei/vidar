@@ -43,6 +43,16 @@ public sealed class DeviceTwinActorTests : TestKit
     {
     }
 
+    // A twin only handles what is reported for an accepted device.
+    private static DeviceConfiguration Device(Guid id, params CapabilityDescriptor[] capabilities) => new()
+    {
+        Id = id,
+        Name = "Test Device",
+        CommunicationType = "test",
+        NativeId = "native-" + id,
+        Capabilities = capabilities.ToList(),
+    };
+
     [Fact]
     public async Task StateUpdate_PersistsStateToRepository()
     {
@@ -53,15 +63,14 @@ public sealed class DeviceTwinActorTests : TestKit
         var historyRepo = Substitute.For<IHistoryRepository>();
 
         stateRepo.GetByDeviceIdAsync(deviceId).Returns((DeviceState?)null);
-        deviceRepo.GetByIdAsync(deviceId).Returns((DeviceConfiguration?)null);
+        deviceRepo.GetByIdAsync(deviceId).Returns(Device(deviceId));
         stateRepo.UpsertAsync(Arg.Any<DeviceState>()).Returns(Task.CompletedTask);
-        historyRepo.AddStateEntryAsync(Arg.Any<StateHistoryEntry>()).Returns(Task.CompletedTask);
 
         var pluginRegistryProbe = CreateTestProbe();
         ActorRegistry.For(Sys).Register<PluginRegistry>(pluginRegistryProbe);
 
         var actor = Sys.ActorOf(
-            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo, []),
             $"device-twin-{deviceId}");
 
         var update = new DeviceStateUpdate(deviceId, "switch", true);
@@ -103,7 +112,7 @@ public sealed class DeviceTwinActorTests : TestKit
         ActorRegistry.For(Sys).Register<PluginRegistry>(pluginRegistryProbe);
 
         var actor = Sys.ActorOf(
-            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo, []),
             $"device-twin-cmd-{deviceId}");
 
         // Wait for config to load
@@ -129,13 +138,12 @@ public sealed class DeviceTwinActorTests : TestKit
         var historyRepo = Substitute.For<IHistoryRepository>();
         var persisted = new List<DeviceState>();
         stateRepo.GetByDeviceIdAsync(deviceId).Returns((DeviceState?)null);
-        deviceRepo.GetByIdAsync(deviceId).Returns((DeviceConfiguration?)null);
+        deviceRepo.GetByIdAsync(deviceId).Returns(Device(deviceId));
         stateRepo.UpsertAsync(Arg.Do<DeviceState>(s => persisted.Add(s))).Returns(Task.CompletedTask);
-        historyRepo.AddStateEntryAsync(Arg.Any<StateHistoryEntry>()).Returns(Task.CompletedTask);
         ActorRegistry.For(Sys).Register<PluginRegistry>(CreateTestProbe());
 
         var actor = Sys.ActorOf(
-            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo, []),
             $"device-twin-unhealthy-{deviceId}");
 
         actor.Tell(new DeviceStateUpdate(deviceId, "power", 42.0));
@@ -161,12 +169,12 @@ public sealed class DeviceTwinActorTests : TestKit
         var deviceRepo = Substitute.For<IDeviceRepository>();
         var historyRepo = Substitute.For<IHistoryRepository>();
         stateRepo.GetByDeviceIdAsync(deviceId).Returns((DeviceState?)null);
-        deviceRepo.GetByIdAsync(deviceId).Returns((DeviceConfiguration?)null);
+        deviceRepo.GetByIdAsync(deviceId).Returns(Device(deviceId));
         stateRepo.UpsertAsync(Arg.Any<DeviceState>()).Returns(Task.CompletedTask);
         ActorRegistry.For(Sys).Register<PluginRegistry>(CreateTestProbe());
 
         var actor = Sys.ActorOf(
-            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo, []),
             $"device-twin-healthy-{deviceId}");
 
         actor.Tell(new DeviceUnhealthy(deviceId, "gone"));
@@ -187,13 +195,12 @@ public sealed class DeviceTwinActorTests : TestKit
         var deviceRepo = Substitute.For<IDeviceRepository>();
         var historyRepo = Substitute.For<IHistoryRepository>();
         stateRepo.GetByDeviceIdAsync(deviceId).Returns((DeviceState?)null);
-        deviceRepo.GetByIdAsync(deviceId).Returns((DeviceConfiguration?)null);
+        deviceRepo.GetByIdAsync(deviceId).Returns(Device(deviceId));
         stateRepo.UpsertAsync(Arg.Any<DeviceState>()).Returns(Task.CompletedTask);
-        historyRepo.AddStateEntryAsync(Arg.Any<StateHistoryEntry>()).Returns(Task.CompletedTask);
         ActorRegistry.For(Sys).Register<PluginRegistry>(CreateTestProbe());
 
         var actor = Sys.ActorOf(
-            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo, []),
             $"device-twin-clear-{deviceId}");
 
         actor.Tell(new DeviceUnhealthy(deviceId, "gone"));
@@ -214,7 +221,7 @@ public sealed class DeviceTwinActorTests : TestKit
         var deviceRepo = Substitute.For<IDeviceRepository>();
         var historyRepo = Substitute.For<IHistoryRepository>();
         stateRepo.GetByDeviceIdAsync(deviceId).Returns((DeviceState?)null);
-        deviceRepo.GetByIdAsync(deviceId).Returns((DeviceConfiguration?)null);
+        deviceRepo.GetByIdAsync(deviceId).Returns(Device(deviceId));
         stateRepo.UpsertAsync(Arg.Any<DeviceState>()).Returns(Task.CompletedTask);
         ActorRegistry.For(Sys).Register<PluginRegistry>(CreateTestProbe());
 
@@ -224,7 +231,7 @@ public sealed class DeviceTwinActorTests : TestKit
         probe.ExpectMsg<SubscribeAck>();
 
         var actor = Sys.ActorOf(
-            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo, []),
             $"device-twin-events-{deviceId}");
 
         actor.Tell(new DeviceUnhealthy(deviceId, "gone"));
@@ -270,12 +277,12 @@ public sealed class DeviceTwinActorTests : TestKit
         };
         // The load resolves late, so the DeviceHealthy below is guaranteed to reach the mailbox first.
         stateRepo.GetByDeviceIdAsync(deviceId).Returns(async _ => { await Task.Delay(500); return (DeviceState?)stored; });
-        deviceRepo.GetByIdAsync(deviceId).Returns((DeviceConfiguration?)null);
+        deviceRepo.GetByIdAsync(deviceId).Returns(Device(deviceId));
         stateRepo.UpsertAsync(Arg.Do<DeviceState>(s => persisted.Add(s))).Returns(Task.CompletedTask);
         ActorRegistry.For(Sys).Register<PluginRegistry>(CreateTestProbe());
 
         var actor = Sys.ActorOf(
-            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo, []),
             $"device-twin-race-{deviceId}");
 
         actor.Tell(new DeviceHealthy(deviceId));
@@ -312,7 +319,7 @@ public sealed class DeviceTwinActorTests : TestKit
         var deviceRepo = Substitute.For<IDeviceRepository>();
 
         stateRepo.GetByDeviceIdAsync(deviceId).Returns((DeviceState?)null);
-        deviceRepo.GetByIdAsync(deviceId).Returns((DeviceConfiguration?)null);
+        deviceRepo.GetByIdAsync(deviceId).Returns(Device(deviceId));
         stateRepo.UpsertAsync(Arg.Any<DeviceState>()).Returns(Task.CompletedTask);
 
         // Subscribe a test probe to the pub/sub topic before the actor sends
@@ -323,13 +330,12 @@ public sealed class DeviceTwinActorTests : TestKit
         probe.ExpectMsg<SubscribeAck>(TimeSpan.FromSeconds(5));
 
         var historyRepo = Substitute.For<IHistoryRepository>();
-        historyRepo.AddStateEntryAsync(Arg.Any<StateHistoryEntry>()).Returns(Task.CompletedTask);
 
         var pluginRegistryProbe = CreateTestProbe();
         ActorRegistry.For(Sys).Register<PluginRegistry>(pluginRegistryProbe);
 
         var actor = Sys.ActorOf(
-            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo),
+            DeviceTwinActor.Props(deviceId.ToString(), stateRepo, deviceRepo, historyRepo, []),
             $"device-twin-pubsub-{deviceId}");
 
         var update = new DeviceStateUpdate(deviceId, "temperature", 21.5);

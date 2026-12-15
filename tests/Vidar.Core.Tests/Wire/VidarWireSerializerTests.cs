@@ -202,6 +202,34 @@ public sealed class VidarWireSerializerTests : TestKit
     }
 
     [Fact]
+    public void OlderSender_DescriptorWithoutHistory_ReadsAsNoDeclaration()
+    {
+        // A worker built before the history declaration sends descriptors without the member.
+        var discovered = Read<DeviceDiscovered>("DeviceDiscovered.v1",
+            "{\"deviceId\":\"7f1c0f6e-4b54-4c62-9a3b-0c5d7f1e2a01\",\"communicationType\":\"shelly\"," +
+            "\"nativeId\":\"n\",\"capabilities\":[{\"key\":\"power\",\"label\":\"Power\",\"unit\":\"Watts\"," +
+            "\"commandable\":false}],\"metadata\":{}}");
+
+        Assert.Null(Assert.Single(discovered.Capabilities).History);
+    }
+
+    [Fact]
+    public void DescriptorHistory_PartlyDeclared_KeepsTheDefaultsOfTheRest()
+    {
+        var discovered = Read<DeviceDiscovered>("DeviceDiscovered.v1",
+            "{\"deviceId\":\"7f1c0f6e-4b54-4c62-9a3b-0c5d7f1e2a01\",\"communicationType\":\"shelly\"," +
+            "\"nativeId\":\"n\",\"capabilities\":[{\"key\":\"power\",\"label\":\"Power\",\"unit\":\"Watts\"," +
+            "\"commandable\":false,\"history\":{\"tolerance\":5}}],\"metadata\":{}}");
+
+        var history = Assert.Single(discovered.Capabilities).History;
+        Assert.NotNull(history);
+        Assert.True(history.Record);
+        Assert.Equal(5, history.Tolerance);
+        Assert.Null(history.MinIntervalSeconds);
+        Assert.False(history.KeepForever);
+    }
+
+    [Fact]
     public void Enums_AreExchangedByName()
     {
         var consumer = Read<ApplicationStatusUpdate>("ApplicationStatusUpdate.v1",

@@ -47,7 +47,13 @@
               "values": null,
               "options": null
             }
-          ]
+          ],
+          "history": {
+            "record": true,
+            "tolerance": 0.5,
+            "minIntervalSeconds": 60,
+            "keepForever": true
+          }
         },
         {
           "key": "mode",
@@ -70,7 +76,8 @@
           "kind": "Numeric",
           "step": 1,
           "values": null,
-          "fields": null
+          "fields": null,
+          "history": null
         }
       ],
       "settings": {

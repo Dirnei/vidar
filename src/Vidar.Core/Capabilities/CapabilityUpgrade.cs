@@ -170,6 +170,7 @@ public static class CapabilityUpgrade
             Step = d.Step,
             Values = d.Values,
             Fields = fields,
+            History = d.History,
         };
     }
 }

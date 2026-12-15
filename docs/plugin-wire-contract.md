@@ -206,3 +206,6 @@ name. Both rules still apply to MongoDB documents. `CapabilityDescriptor`, `Plug
 their parts are stored as well as sent, and their enums are stored as numbers, so only ever append
 to `ValueKind`, `UnitType`, `PluginFieldType` and `PluginActionKind`. Comments in the code that
 still give Newtonsoft as the reason for `new List<T> { ... }` predate this contract.
+
+What a capability can declare about its state history (`CapabilityDescriptor.History`: no
+history, tolerance, minimum interval, keep forever) is described in [state-history.md](state-history.md).

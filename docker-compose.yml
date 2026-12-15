@@ -38,6 +38,9 @@ services:
       # Command validation: enforce (default) rejects a command that does not match its
       # capability with 400; warn logs the violation and forwards the command unchanged.
       # - VIDAR_COMMAND_VALIDATION=warn
+      # State history older than this many days is removed (0 = keep forever). Entries of
+      # capabilities an integration declares as kept forever never expire. See docs/state-history.md.
+      - VIDAR_STATE_HISTORY_RETENTION_DAYS=${VIDAR_STATE_HISTORY_RETENTION_DAYS:-30}
 
   vidar-comm-shelly:
     build:

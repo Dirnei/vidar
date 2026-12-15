@@ -16,6 +16,34 @@ public sealed class CapabilityDescriptorTests
         Assert.Equal(5, (int)ValueKind.Trigger);
     }
 
+    [Fact]
+    public void History_IsNotDeclaredByDefault()
+    {
+        Assert.Null(new CapabilityDescriptor { Key = "k", Label = "K" }.History);
+    }
+
+    [Fact]
+    public void HistoryDeclaration_Defaults_MeanRecordOnChange()
+    {
+        var history = new CapabilityHistory();
+
+        Assert.True(history.Record);
+        Assert.Null(history.Tolerance);
+        Assert.Null(history.MinIntervalSeconds);
+        Assert.False(history.KeepForever);
+    }
+
+    [Fact]
+    public void Upgrade_KeepsTheHistoryDeclaration()
+    {
+        var declared = new CapabilityHistory { KeepForever = true };
+        var upgraded = CapabilityUpgrade.Upgrade(
+            new CapabilityDescriptor { Key = "temperature", Label = "T", Unit = UnitType.Celsius, History = declared });
+
+        Assert.NotNull(upgraded.Type);
+        Assert.Same(declared, upgraded.History);
+    }
+
     [Theory]
     [InlineData(ValueKind.Numeric)]
     [InlineData(ValueKind.Boolean)]

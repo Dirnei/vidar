@@ -13,8 +13,10 @@ using Vidar.Core.Wire;
 using Vidar.Host.Actors;
 using Vidar.Host.Api;
 using Vidar.Host.Api.Dto;
+using Vidar.Host.History;
 using Vidar.Host.Persistence;
 using Vidar.Host.Tests.Api;
+using Vidar.Host.Tests.History;
 using Vidar.Host.Tests.Persistence;
 
 namespace Vidar.Host.Tests;
@@ -48,7 +50,8 @@ public sealed class WireBoundaryTests : TestKit
     private readonly IDeviceStateRepository _stateRepo = Substitute.For<IDeviceStateRepository>();
     private readonly IHistoryRepository _historyRepo = Substitute.For<IHistoryRepository>();
     private readonly List<DeviceState> _persisted = new();
-    private readonly List<StateHistoryEntry> _stateHistory = new();
+    private readonly CapturingHistorySink _historySink = new();
+    private IReadOnlyList<RecordedValue> StateHistory => _historySink.Values;
     private readonly List<CommandHistoryEntry> _commandHistory = new();
 
     private readonly DeviceConfiguration _device = TestDevices.Device("Fan", null, null,
@@ -60,8 +63,6 @@ public sealed class WireBoundaryTests : TestKit
     public WireBoundaryTests() : base(TestConfig, "WireBoundaryTests")
     {
         _stateRepo.UpsertAsync(Arg.Do<DeviceState>(s => { lock (_persisted) _persisted.Add(s); })).Returns(Task.CompletedTask);
-        _historyRepo.AddStateEntryAsync(Arg.Do<StateHistoryEntry>(e => { lock (_stateHistory) _stateHistory.Add(e); }))
-            .Returns(Task.CompletedTask);
         _historyRepo.AddCommandEntryAsync(Arg.Do<CommandHistoryEntry>(e => { lock (_commandHistory) _commandHistory.Add(e); }))
             .Returns(Task.CompletedTask);
     }
@@ -80,7 +81,7 @@ public sealed class WireBoundaryTests : TestKit
         registry.Tell(new RegisterPlugin(_device.CommunicationType, plugin));
         plugin.ExpectMsg<PluginRegistered>(TimeSpan.FromSeconds(5));
 
-        var twin = Sys.ActorOf(DeviceTwinActor.Props(_device.Id.ToString(), _stateRepo, deviceRepo, _historyRepo));
+        var twin = Sys.ActorOf(DeviceTwinActor.Props(_device.Id.ToString(), _stateRepo, deviceRepo, _historyRepo, [_historySink]));
         return (twin, plugin);
     }
 
@@ -199,13 +200,10 @@ public sealed class WireBoundaryTests : TestKit
         // Never the wire type itself.
         Assert.DoesNotContain(state.States.Values, v => v is CapabilityValue);
 
-        AwaitCondition(() => { lock (_stateHistory) return _stateHistory.Count == reports.Length; }, TimeSpan.FromSeconds(5));
-        lock (_stateHistory)
-        {
-            Assert.DoesNotContain(_stateHistory, e => e.Value is CapabilityValue);
-            Assert.True(Assert.IsType<bool>(_stateHistory.Single(e => e.Capability == "switch").Value));
-            Assert.Equal(21.5, Assert.IsType<double>(_stateHistory.Single(e => e.Capability == "temperature").Value));
-        }
+        AwaitCondition(() => StateHistory.Count == reports.Length, TimeSpan.FromSeconds(5));
+        Assert.DoesNotContain(StateHistory, e => e.Value is CapabilityValue);
+        Assert.True(Assert.IsType<bool>(StateHistory.Single(e => e.Capability == "switch").Value));
+        Assert.Equal(21.5, Assert.IsType<double>(StateHistory.Single(e => e.Capability == "temperature").Value));
     }
 
     [Fact]
@@ -243,8 +241,7 @@ public sealed class WireBoundaryTests : TestKit
         // Untouched capabilities keep exactly what was loaded.
         Assert.True(Assert.IsType<bool>(state.States["online"]));
 
-        AwaitCondition(() => { lock (_stateHistory) return _stateHistory.Count == 4; }, TimeSpan.FromSeconds(5));
-        lock (_stateHistory)
-            Assert.Equal(31L, Assert.IsType<long>(_stateHistory.Single(e => e.Capability == "volume").Value));
+        AwaitCondition(() => StateHistory.Count == 4, TimeSpan.FromSeconds(5));
+        Assert.Equal(31L, Assert.IsType<long>(StateHistory.Single(e => e.Capability == "volume").Value));
     }
 }

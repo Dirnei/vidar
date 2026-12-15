@@ -36,7 +36,31 @@ public sealed class CapabilityDescriptor
     // Fields of the value object when Kind == Composite.
     public List<CapabilityField>? Fields { get; init; }
 
+    // What the platform records of this capability in the state history. Null = a value is
+    // recorded whenever it differs from the last recorded one, and kept for the retention period.
+    public CapabilityHistory? History { get; init; }
+
     public ValueKind ValueKind => Kind ?? Units.KindOf(Unit);
+}
+
+// The history declaration of a capability. The defaults are the platform's default rule, so a
+// declaration only names what it changes. None of it affects the current state: every reported
+// value is still stored as state and sent to browsers.
+public sealed class CapabilityHistory
+{
+    // false = no history entries for this capability.
+    public bool Record { get; init; } = true;
+
+    // A numeric value is recorded only when it differs from the last recorded value by at least
+    // this much. No effect on a value that is not a number.
+    public double? Tolerance { get; init; }
+
+    // At most one entry per this many seconds. A change inside the interval is held back and the
+    // latest one is recorded when the interval ends, with the time it was reported.
+    public int? MinIntervalSeconds { get; init; }
+
+    // true = entries of this capability are never removed because of their age.
+    public bool KeepForever { get; init; }
 }
 
 // One field of a composite capability. Fields never nest: Kind is Boolean, Numeric, String or Enum.

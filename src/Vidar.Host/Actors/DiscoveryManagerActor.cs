@@ -57,6 +57,9 @@ public sealed class DiscoveryManagerActor : ReceiveActor
                     configured.Capabilities.AddRange(capabilities);
                     configured.DeviceClass = deviceClass;
                     await deviceRepo.UpdateAsync(configured);
+                    // The twin read its configuration when it started; without this it would keep
+                    // recording by the old declarations until the host restarts.
+                    shardProxy.Tell(new ReloadDeviceConfiguration(configured.Id));
                     _log.Info("Synced capabilities for configured device {NativeId} ({Class}): {Caps}",
                         msg.NativeId, deviceClass, string.Join(",", capabilities.Select(c => c.Key)));
                 }
@@ -109,7 +112,11 @@ public sealed class DiscoveryManagerActor : ReceiveActor
                 $"|{c.Type}|{c.Kind}|{c.Step}|{ValuesSignature(c.Values)}|" +
                 (c.Fields is null ? "" : string.Join(",", c.Fields.Select(f =>
                     $"{f.Key}:{f.Label}:{f.Kind}:{f.Unit}:{f.Commandable}:{f.Min}:{f.Max}:{f.Step}:" +
-                    $"{ValuesSignature(f.Values)}:{OptionsSignature(f.Options)}")))));
+                    $"{ValuesSignature(f.Values)}:{OptionsSignature(f.Options)}"))) +
+                "|" + HistorySignature(c.History)));
+
+    private static string HistorySignature(CapabilityHistory? h) =>
+        h is null ? "" : $"{h.Record}:{h.Tolerance}:{h.MinIntervalSeconds}:{h.KeepForever}";
 
     private static string OptionsSignature(IEnumerable<CapabilityOption>? options) =>
         options is null ? "" : string.Join(",", options.Select(o => $"{o.Value}:{o.Label}"));

@@ -27,9 +27,6 @@ public sealed class MongoHistoryRepository : IHistoryRepository
                     .Descending(e => e.Timestamp)));
     }
 
-    public Task AddStateEntryAsync(StateHistoryEntry entry) =>
-        _stateCollection.InsertOneAsync(entry);
-
     public Task AddCommandEntryAsync(CommandHistoryEntry entry) =>
         _commandCollection.InsertOneAsync(entry);
 
