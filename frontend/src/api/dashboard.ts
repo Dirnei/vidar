@@ -28,3 +28,48 @@ export function calendarEventsPath(deviceId: string, from: Date, to: Date): stri
 export function getCalendarEvents(deviceId: string, from: Date, to: Date): Promise<CalendarEvent[]> {
   return get(calendarEventsPath(deviceId, from, to));
 }
+
+/** An event as the events resource takes it: instants, or dates with an exclusive end when all day. */
+export interface CalendarEventPayload {
+  title: string;
+  allDay: boolean;
+  start: string;
+  end: string;
+  location?: string;
+  description?: string;
+}
+
+// An event's id may hold any character, so it is one base64url path segment.
+function eventSegment(id: string): string {
+  const bytes = new TextEncoder().encode(id);
+  let binary = '';
+  bytes.forEach((b) => { binary += String.fromCharCode(b); });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function write(method: 'POST' | 'DELETE', path: string, body?: CalendarEventPayload): Promise<void> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.ok) return;
+  // The calendar's integration says in plain words why it could not do it.
+  const reason = (await res.text().catch(() => '')).trim();
+  throw new ApiError(reason || `${res.status} ${res.statusText}`, res.status);
+}
+
+const eventsOf = (deviceId: string) => `/devices/${encodeURIComponent(deviceId)}/resources/events`;
+
+export function createCalendarEvent(deviceId: string, event: CalendarEventPayload): Promise<void> {
+  return write('POST', eventsOf(deviceId), event);
+}
+
+export function updateCalendarEvent(deviceId: string, eventId: string, event: CalendarEventPayload): Promise<void> {
+  return write('POST', `${eventsOf(deviceId)}/${eventSegment(eventId)}`, event);
+}
+
+/** Removes an event; one that repeats goes with all its repetitions. */
+export function deleteCalendarEvent(deviceId: string, eventId: string): Promise<void> {
+  return write('DELETE', `${eventsOf(deviceId)}/${eventSegment(eventId)}`);
+}

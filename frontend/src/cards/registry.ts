@@ -19,7 +19,7 @@ function hasTypePrefix(device: Device, prefix: string): boolean {
   return device.capabilities.some((c) => !!c.type && c.type.startsWith(prefix));
 }
 
-export type BuiltinCardId = 'vacuum' | 'climate' | 'media-player';
+export type BuiltinCardId = 'vacuum' | 'climate' | 'media-player' | 'calendar';
 
 export type CardSelection =
   | { kind: 'plugin'; card: PluginUiCard }
@@ -29,6 +29,7 @@ export type CardSelection =
 // The capability types each built-in whole-device card presents. A trailing dot means "every
 // type with this prefix".
 export const VACUUM_PREFIX = 'vacuum.';
+export const CALENDAR_PREFIX = 'calendar.';
 export const CLIMATE_TYPES = ['temperature', 'climate.target_temperature', 'climate.mode', 'climate.valve'];
 export const MEDIA_PLAYER_TYPES = [
   'media.power', 'media.playback', 'media.volume', 'media.mute',
@@ -50,6 +51,7 @@ export function selectCard(device: Device, manifests: Record<string, PluginManif
   if (pluginCard) return { kind: 'plugin', card: pluginCard };
 
   if (hasTypePrefix(device, VACUUM_PREFIX)) return { kind: 'builtin', id: 'vacuum' };
+  if (hasTypePrefix(device, CALENDAR_PREFIX)) return { kind: 'builtin', id: 'calendar' };
   if (hasType(device, 'climate.target_temperature')) return { kind: 'builtin', id: 'climate' };
   if (hasType(device, 'media.playback') || hasType(device, 'media.volume')) return { kind: 'builtin', id: 'media-player' };
 
@@ -76,9 +78,11 @@ export function coveredKeys(selection: CardSelection, device: Device): Set<strin
       if (card.coversAll || (!!cap.type && (card.covers ?? []).includes(cap.type))) keys.add(cap.key);
     }
   } else if (selection.kind === 'builtin') {
-    if (selection.id === 'vacuum') {
+    if (selection.id === 'vacuum' || selection.id === 'calendar') {
+      // These cards present everything of their kind the device has.
+      const prefix = selection.id === 'vacuum' ? VACUUM_PREFIX : CALENDAR_PREFIX;
       for (const cap of device.capabilities) {
-        if (cap.type?.startsWith(VACUUM_PREFIX)) keys.add(cap.key);
+        if (cap.type?.startsWith(prefix)) keys.add(cap.key);
       }
     } else if (selection.id === 'climate') {
       addFirstOfEach(CLIMATE_TYPES);

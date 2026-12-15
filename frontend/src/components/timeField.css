@@ -1,0 +1,104 @@
+/* The time field and its clock face. */
+
+.time-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--control-height);
+  padding: 0 16px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 0.15s;
+}
+
+.time-field:hover:not(:disabled) { border-color: var(--border-hover); }
+.time-field:disabled { cursor: not-allowed; }
+.time-field svg { color: var(--text-muted); flex-shrink: 0; }
+
+/* Above the dialog it was opened from. */
+.clock-overlay { z-index: 1100; }
+
+.clock-dialog {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: 328px;
+  max-width: calc(100vw - 24px);
+  padding: 24px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-elevated);
+}
+
+.clock-title { align-self: flex-start; font-size: 13px; color: var(--text-muted); }
+
+.clock-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-heading);
+  font-size: 48px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.clock-part {
+  min-width: 84px;
+  padding: 10px 8px;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font: inherit;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+/* The part being set is the lit one. */
+.clock-part.active { background: var(--lit); color: var(--on-lit); }
+
+.clock-dial {
+  position: relative;
+  width: 264px;
+  max-width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  /* The dial takes the drag; the page must not scroll under the finger. */
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+  outline-offset: 4px;
+}
+
+.clock-hand { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.clock-hand line { stroke: var(--lit); stroke-width: 0.012; }
+.clock-hand circle { fill: var(--lit); }
+.clock-hand .clock-hand-dot { fill: var(--on-lit); }
+
+.clock-number {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-primary);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.clock-number.inner { font-size: 13px; color: var(--text-muted); }
+.clock-number.selected { color: var(--on-lit); }
+
+.clock-actions { display: flex; justify-content: flex-end; gap: 10px; align-self: stretch; }
+
+@media (prefers-reduced-motion: reduce) {
+  .clock-part { transition: none; }
+}

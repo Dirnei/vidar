@@ -23,6 +23,7 @@ import type { CardSelection } from '../cards/registry';
 import { LightCard } from '../cards/LightCard';
 import { CoverCard } from '../cards/CoverCard';
 import { MediaPlayerCard } from '../cards/MediaPlayerCard';
+import { CalendarCard } from '../cards/CalendarCard';
 import { capCardStyle, capLabelStyle, capValueStyle, Indicator } from '../cards/cardParts';
 
 export function DeviceDetailPage() {
@@ -234,6 +235,7 @@ export function DeviceDetailPage() {
       case 'vacuum': return <VacuumCard device={device} state={state} cmd={cmd} />;
       case 'climate': return <ClimateCard device={device} state={state} cmd={cmd} />;
       case 'media-player': return <MediaPlayerCard device={device} state={state} cmd={cmd} />;
+      case 'calendar': return <CalendarCard device={device} />;
     }
   })();
   return (
