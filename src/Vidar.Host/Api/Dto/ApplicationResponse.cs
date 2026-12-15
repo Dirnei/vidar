@@ -108,7 +108,8 @@ public sealed record ManifestActionResponse(
     string Label,
     string Kind,
     string? Description,
-    List<ManifestFieldResponse> Inputs)
+    List<ManifestFieldResponse> Inputs,
+    string? Item = null)
 {
     public static ManifestActionResponse From(PluginAction action) => new(
         action.Id,
@@ -120,7 +121,8 @@ public sealed record ManifestActionResponse(
             _ => "general",
         },
         action.Description,
-        action.Inputs.Select(ManifestFieldResponse.From).ToList());
+        action.Inputs.Select(ManifestFieldResponse.From).ToList(),
+        action.Item);
 }
 
 public sealed record ActionNextResponse(string ActionId, Dictionary<string, string> Values);

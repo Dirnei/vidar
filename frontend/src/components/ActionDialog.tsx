@@ -100,6 +100,11 @@ function StepTrail({ steps }: { steps: CompletedStep[] }) {
   );
 }
 
+/** "Edit" alone says too little in a dialog: an item's action is named with its item. */
+function titleOf(action: PluginAction): string {
+  return action.item ? `${action.label} ${action.item}` : action.label;
+}
+
 export function ActionDialog({ appId, appName, icon, action, actions, onClose, onChanged }: ActionDialogProps) {
   const navigate = useNavigate();
   const titleId = useId();
@@ -206,7 +211,7 @@ export function ActionDialog({ appId, appName, icon, action, actions, onClose, o
                   color: 'var(--text-primary)',
                 }}
               >
-                {final ? action.label : current.label}
+                {final ? titleOf(action) : titleOf(current)}
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{appName}</div>
             </div>

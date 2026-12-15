@@ -85,7 +85,11 @@ public sealed record PluginAction(
     string Label,
     PluginActionKind Kind,
     List<PluginField> Inputs,
-    string? Description = null);
+    string? Description = null,
+    // Present when the action belongs to one entry of a list the plugin keeps (an account, a
+    // controller): the entry's name. The card then shows one row per entry with its actions
+    // beside it, and the label only needs to say what the action does ("Edit", "Remove").
+    string? Item = null);
 
 // Step: only reachable as the follow-up of another action (PluginActionResult.Next); never
 // offered as a button of its own. Members are appended, never reordered.

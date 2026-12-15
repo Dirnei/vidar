@@ -123,6 +123,18 @@ const actionsRowStyle: React.CSSProperties = {
 
 // ---- Helpers ----
 
+/** The actions that name a list entry, grouped by entry in the order the entries first appear. */
+function groupByItem(actions: PluginAction[]): { item: string; actions: PluginAction[] }[] {
+  const rows: { item: string; actions: PluginAction[] }[] = [];
+  for (const action of actions) {
+    if (!action.item) continue;
+    const row = rows.find(r => r.item === action.item);
+    if (row) row.actions.push(action);
+    else rows.push({ item: action.item, actions: [action] });
+  }
+  return rows;
+}
+
 // Shown for an integration whose manifest declares no icon.
 const FALLBACK_ICON = '\u{1F4E6}';
 
@@ -254,7 +266,10 @@ function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) 
   const fields = app.manifest?.settings ?? EMPTY_FIELDS;
   const icon = app.manifest?.icon || FALLBACK_ICON;
   const description = app.manifest?.description ?? '';
-  const generalActions = (app.manifest?.actions ?? []).filter(a => a.kind === 'general');
+  const allGeneral = (app.manifest?.actions ?? []).filter(a => a.kind === 'general');
+  // Actions of a list entry (an account) are that entry's row; the rest are buttons of the card.
+  const generalActions = allGeneral.filter(a => !a.item);
+  const itemRows = groupByItem(allGeneral);
 
   const [enabled, setEnabled] = useState(app.enabled);
   const [settings, setSettings] = useState<Record<string, string>>(() => initialValues(fields, app.settings));
@@ -435,6 +450,32 @@ function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) 
         </>
       )}
 
+      {/* What the integration keeps a list of (accounts), each entry with its own actions */}
+      {itemRows.length > 0 && (
+        <ul className="item-list">
+          {itemRows.map(row => (
+            <li key={row.item} className="item-row">
+              <span className="item-name">{row.item}</span>
+              <span className="item-actions">
+                {row.actions.map(action => (
+                  <button
+                    key={action.id}
+                    type="button"
+                    className="item-action"
+                    disabled={runningAction !== null}
+                    onClick={() => setDialogAction(action)}
+                    aria-label={`${action.label} ${row.item}`}
+                    aria-haspopup="dialog"
+                  >
+                    {action.label}
+                  </button>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {/* Save error */}
       {saveError && (
         <div style={{ fontSize: 13, color: 'var(--accent-red)', marginTop: 12 }}>{saveError}</div>
@@ -442,14 +483,17 @@ function ApplicationCard({ app, webhookRoutes, onSaved }: ApplicationCardProps) 
 
       {/* Actions */}
       <div style={{ ...actionsRowStyle, marginTop: 16 }}>
-        <button
-          className="btn-secondary"
-          disabled={saving}
-          style={{ opacity: saving ? 0.6 : 1 }}
-          onClick={() => handleSave()}
-        >
-          {saving ? 'Saving…' : 'Save'}
-        </button>
+        {/* Nothing to save where the integration declares no settings: the switch saves itself. */}
+        {fields.length > 0 && (
+          <button
+            className="btn-secondary"
+            disabled={saving}
+            style={{ opacity: saving ? 0.6 : 1 }}
+            onClick={() => handleSave()}
+          >
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        )}
         {saved && (
           <span style={{ fontSize: 13, color: 'var(--accent-primary)', fontWeight: 500 }}>
             Saved

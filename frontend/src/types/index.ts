@@ -206,6 +206,11 @@ export interface PluginAction {
   kind: 'general' | 'add-device' | 'step';
   description: string | null;
   inputs: PluginField[];
+  /**
+   * The entry of a list this action belongs to (an account's name). Actions that share an item
+   * are shown as that entry's row; the label then only says what the action does.
+   */
+  item?: string | null;
 }
 
 export interface PluginActionResult {
@@ -391,4 +396,7 @@ export interface CalendarEvent {
   end: string;
   allDay: boolean;
   location?: string | null;
+  description?: string | null;
+  /** Part of an event that repeats: it cannot be changed here, only removed with all repetitions. */
+  recurring?: boolean;
 }

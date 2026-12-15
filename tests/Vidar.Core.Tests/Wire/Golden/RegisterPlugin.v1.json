@@ -56,7 +56,8 @@
             "options": null
           }
         ],
-        "description": "Adds a device by address"
+        "description": "Adds a device by address",
+        "item": null
       }
     ],
     "deviceSettings": [
