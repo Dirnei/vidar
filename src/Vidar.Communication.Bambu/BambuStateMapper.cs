@@ -178,7 +178,45 @@ public static class BambuStateMapper
         Key = c.Key, Label = c.Label, Unit = c.Unit, Commandable = c.Commandable, Min = c.Min, Max = c.Max,
         Type = CapabilityTypes.Generic,
         Kind = c.Unit == UnitType.Action ? ValueKind.Trigger : Units.KindOf(c.Unit),
+        History = HistoryOf(c.Key),
     };
+
+    // The printer reports every value about once per second. What is not listed here is recorded
+    // whenever it changes, which is right for values that change rarely (state, job, targets,
+    // layer count, errors, light, active tray, filament left).
+    private static readonly CapabilityHistory NoHistory = new() { Record = false };
+
+    private static readonly Dictionary<string, CapabilityHistory> HistoryRules = new()
+    {
+        // Fixed for as long as the hardware is not changed: the current value is all there is.
+        ["nozzle_diameter"] = NoHistory,
+
+        // Temperatures wobble by fractions of a degree around their target.
+        ["nozzle_temp"] = new() { Tolerance = 2, MinIntervalSeconds = 30 },
+        ["bed_temp"] = new() { Tolerance = 1, MinIntervalSeconds = 30 },
+        ["chamber_temp"] = new() { Tolerance = 1, MinIntervalSeconds = 60 },
+
+        // Fans are switched back and forth within a layer.
+        ["fan_cooling"] = new() { MinIntervalSeconds = 30 },
+        ["fan_aux"] = new() { MinIntervalSeconds = 30 },
+        ["fan_chamber"] = new() { MinIntervalSeconds = 30 },
+
+        // Counters that tick on their own while a job runs.
+        ["layer_current"] = new() { MinIntervalSeconds = 60 },
+        ["time_remaining"] = new() { MinIntervalSeconds = 300 },
+
+        // Text such as "-52dBm" that changes with every report.
+        ["wifi_signal"] = new() { MinIntervalSeconds = 300 },
+    };
+
+    /// <summary>What the printer declares about the history of a capability; null = record on change.</summary>
+    public static CapabilityHistory? HistoryOf(string key)
+    {
+        if (HistoryRules.TryGetValue(key, out var history)) return history;
+        // What is loaded in a tray is a description, not a measurement.
+        if (key.StartsWith("ams_tray_") && (key.EndsWith("_type") || key.EndsWith("_color"))) return NoHistory;
+        return null;
+    }
 
     public static List<CapabilityDescriptor> BuildCapabilities(string reportJson) =>
         BuildUndeclaredCapabilities(reportJson).Select(Declared).ToList();

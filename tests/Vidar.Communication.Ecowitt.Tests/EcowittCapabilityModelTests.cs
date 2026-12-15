@@ -49,6 +49,23 @@ public sealed class EcowittCapabilityModelTests
     }
 
     [Fact]
+    public void Every_capability_is_kept_forever_and_recorded_on_every_change()
+    {
+        var caps = Caps().Values.ToList();
+        caps.AddRange(EcowittStateMapper.BuildCapabilities(new Dictionary<string, string> { ["wh65batt"] = "0" }));
+
+        Assert.NotEmpty(caps);
+        Assert.All(caps, c =>
+        {
+            Assert.NotNull(c.History);
+            Assert.True(c.History.KeepForever);
+            Assert.True(c.History.Record);
+            Assert.Null(c.History.Tolerance);
+            Assert.Null(c.History.MinIntervalSeconds);
+        });
+    }
+
+    [Fact]
     public void Battery_flag_is_a_boolean_weather_type()
     {
         var caps = EcowittStateMapper.BuildCapabilities(new Dictionary<string, string> { ["wh65batt"] = "0" });

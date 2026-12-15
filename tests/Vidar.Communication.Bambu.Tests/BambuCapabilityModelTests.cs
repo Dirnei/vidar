@@ -50,6 +50,42 @@ public class BambuCapabilityModelTests
             Assert.Equal(ValueKind.Trigger, caps[key].Kind);
     }
 
+    private static Dictionary<string, CapabilityDescriptor> FixtureCaps() =>
+        BambuStateMapper.BuildCapabilities(
+            File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "x1c-report.json")))
+            .ToDictionary(c => c.Key);
+
+    [Fact]
+    public void History_declarations_one_capability_of_each_kind()
+    {
+        var caps = FixtureCaps();
+
+        // No history: fixed or descriptive values.
+        Assert.False(caps["nozzle_diameter"].History!.Record);
+        Assert.False(caps["ams_tray_0_type"].History!.Record);
+        Assert.False(caps["ams_tray_0_color"].History!.Record);
+
+        // Tolerance and interval: temperatures.
+        Assert.Equal(2, caps["nozzle_temp"].History!.Tolerance);
+        Assert.Equal(30, caps["nozzle_temp"].History!.MinIntervalSeconds);
+        Assert.True(caps["nozzle_temp"].History!.Record);
+        Assert.Equal(1, caps["chamber_temp"].History!.Tolerance);
+
+        // Interval only: fans (also the commandable one), counters, the signal text.
+        Assert.Equal(30, caps["fan_cooling"].History!.MinIntervalSeconds);
+        Assert.True(caps["fan_cooling"].Commandable);
+        Assert.Null(caps["fan_aux"].History!.Tolerance);
+        Assert.Equal(60, caps["layer_current"].History!.MinIntervalSeconds);
+        Assert.Equal(300, caps["wifi_signal"].History!.MinIntervalSeconds);
+
+        // Not declared: recorded whenever it changes.
+        foreach (var key in new[] { "state", "progress", "job_name", "nozzle_target", "has_error", "light_chamber", "ams_tray_0_remain", "ams_active_tray" })
+            Assert.Null(caps[key].History);
+
+        // Nothing is kept forever.
+        Assert.All(caps.Values, c => Assert.False(c.History?.KeepForever ?? false));
+    }
+
     [Fact]
     public void Declared_descriptors_survive_the_platform_upgrade_untouched()
     {

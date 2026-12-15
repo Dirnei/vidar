@@ -129,6 +129,10 @@ public static class EcowittStateMapper
         return updates;
     }
 
+    // Weather measurements are never removed because of their age, whatever the platform's
+    // retention period. No tolerance or interval: every measurement that differs is recorded.
+    private static readonly CapabilityHistory KeepForever = new() { KeepForever = true };
+
     public static List<CapabilityDescriptor> BuildCapabilities(IReadOnlyDictionary<string, string> fields)
     {
         var caps = new List<CapabilityDescriptor>();
@@ -144,6 +148,7 @@ public static class EcowittStateMapper
                 Max = f.Max,
                 Type = TypeOf(f.Capability, f.Unit),
                 Kind = ValueKind.Numeric,
+                History = KeepForever,
             });
         }
 
@@ -155,6 +160,7 @@ public static class EcowittStateMapper
             {
                 Key = capability, Label = label, Unit = UnitType.YesNo,
                 Type = TypeOf(capability, UnitType.YesNo), Kind = ValueKind.Boolean,
+                History = KeepForever,
             });
         }
 
